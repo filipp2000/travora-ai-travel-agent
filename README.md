@@ -10,11 +10,9 @@ Travora supports both complete trip-planning requests and focused travel request
 
 Examples:
 
-> Plan a 5-day complete trip to France from Athens under $2000.
+> Plan a 5-day complete trip to London from Athens under 2000 euros.
 
 > Find budget hotels in Milan under $120 per night.
-
-> What are the best things to do in Rome?
 
 Travora converts the user's request into a typed `TravelRequest`, applies deterministic product rules, validates the information required for execution, and runs only the capabilities needed for that request.
 
