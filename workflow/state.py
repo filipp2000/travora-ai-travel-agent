@@ -10,6 +10,7 @@ from pydantic_models.travel_request import (
 )
 from pydantic_models.trip_context import TripContext
 from pydantic_models.trip_readiness import TripReadiness
+from services.research_outcome import ResearchOutcome
 
 
 class TravelState(TypedDict, total=False):
@@ -36,9 +37,9 @@ class TravelState(TypedDict, total=False):
     parsed_request: TravelRequest | None
     request_check: RequestCheck | None
 
-    flight_results: str
-    hotel_results: str
-    activity_results: str
+    flight_results: ResearchOutcome | str
+    hotel_results: ResearchOutcome | str
+    activity_results: ResearchOutcome | str
 
     itinerary: str
     

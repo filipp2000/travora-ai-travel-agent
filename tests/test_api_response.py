@@ -8,10 +8,12 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import ValidationError
+from requests.exceptions import Timeout
 
 from pydantic_models.api_response import ResponseType, TravelResponse
 from pydantic_models.travel_request import RequestIntent, TravelCapability
 from pydantic_models.trip_context import BudgetScope, TripContextUpdate, TripTurn
+from services.research_outcome import FLIGHT_EVIDENCE_SCOPE
 
 
 THREAD_ID = "trip_" + "a" * 32
@@ -297,7 +299,7 @@ def test_technical_location_correction_requires_fresh_approval(
             budget_scope=BudgetScope.TOTAL_TRIP,
         ),
     ))
-    flights = Mock(return_value="Route information.")
+    flights = Mock(return_value={"status": "success", "evidence": "Route information."})
     search = Mock(side_effect=AssertionError("Web research was not requested."))
     synthesize = Mock(return_value=AIMessage(content="Flight information for Rome."))
     monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract)
@@ -499,8 +501,8 @@ def test_unchanged_edit_preserves_the_reviewed_request_for_explicit_build(
         ]
     )
     synthesize = Mock(return_value=AIMessage(content="A three-day Rome itinerary."))
-    flights = Mock(return_value="Flight research for Rome")
-    search = Mock(return_value="Hotel research for Rome")
+    flights = Mock(return_value={"status": "success", "evidence": "Flight research for Rome"})
+    search = Mock(return_value={"status": "success", "evidence": "Hotel research for Rome"})
     monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract)
     monkeypatch.setattr(type(backend.llm), "invoke", synthesize)
     monkeypatch.setattr("workflow.nodes.search_flights_by_route", flights)
@@ -673,7 +675,7 @@ def test_edited_brief_context_reaches_research_and_synthesis(
         ),
     ])
     flights = Mock(side_effect=AssertionError("Flights were not approved."))
-    search = Mock(return_value="Web research.")
+    search = Mock(return_value={"status": "success", "evidence": "Web research."})
     synthesize = Mock(return_value=AIMessage(content="Travel recommendations."))
     monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract)
     monkeypatch.setattr("workflow.nodes.search_flights_by_route", flights)
@@ -735,3 +737,87 @@ def test_edited_brief_context_reaches_research_and_synthesis(
     assert request.get("budget_amount") == amount
     assert request.get("budget_currency") == currency
     assert request.get("budget_scope") == scope
+
+
+@pytest.mark.parametrize("flight_times_out", [True, False], ids=["timeout", "route_status"])
+def test_provider_research_isolated_and_grounded_in_real_graph(
+    offline_app, monkeypatch, caplog, flight_times_out,
+):
+    client, backend, graph = offline_app
+    secret = "offline-sentinel-provider-detail"
+    extract = Mock(return_value=TripTurn(
+        intent=RequestIntent.TRAVEL,
+        update=TripContextUpdate(
+            capabilities={TravelCapability.ITINERARY, TravelCapability.ACTIVITIES},
+            origin="Athens",
+            destination="Rome",
+            duration_days=3,
+            travelers=2,
+            start_date=date(2099, 5, 1),
+            end_date=date(2099, 5, 3),
+        ),
+    ))
+    synthesize = Mock(return_value=AIMessage(content="Three days in Rome."))
+    flight_response = Mock()
+    flight_response.json.return_value = {
+        "data": [{
+            "flight": {"iata": "EX100"},
+            "departure": {"scheduled": "2098-01-01T06:00:00+00:00"},
+        }],
+    }
+    flights = Mock(return_value=flight_response)
+    if flight_times_out:
+        flights.side_effect = Timeout(f"AviationStack transport failed: {secret}")
+
+    def web_response(*, query, **_):
+        if query.startswith("Best hotels"):
+            return {"results": [{"title": "Rome hotel guide", "content": "Hotel context."}]}
+        assert query.startswith("Best attractions")
+        return {"results": []} if flight_times_out else {"results": [{"content": [secret]}]}
+
+    search = Mock(side_effect=web_response)
+    monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract)
+    monkeypatch.setattr(type(backend.llm), "invoke", synthesize)
+    monkeypatch.setattr("tools.flight_tool.API_KEY", "offline")
+    monkeypatch.setattr("tools.flight_tool.requests.get", flights)
+    monkeypatch.setattr("tools.tavily_tool.client", Mock(search=search))
+
+    started = client.post("/api/travel", json={"action": "start", "message": "Plan Rome."})
+    assert started.status_code == 200
+    thread_id = started.json()["thread_id"]
+    assert started.json()["response_type"] == "trip_brief"
+    flights.assert_not_called()
+    search.assert_not_called()
+    synthesize.assert_not_called()
+
+    built = client.post("/api/travel", json={"action": "build", "thread_id": thread_id})
+    assert built.status_code == 200
+    result = built.json()
+    assert result["response_type"] == "travel_result"
+    assert "Rome hotel guide" in result["hotel_results"]
+    assert FLIGHT_EVIDENCE_SCOPE in result["answer"]
+    activity_message = (
+        "Activity research returned no results."
+        if flight_times_out else "Activity research was unavailable."
+    )
+    assert result["activity_results"] == activity_message
+    assert activity_message in result["answer"]
+    assert secret not in built.text
+    assert secret not in caplog.text
+    flights.assert_called_once()
+    assert search.call_count == 2
+    synthesize.assert_called_once()
+    prompt = synthesize.call_args.args[0][-1].content
+    assert "Rome hotel guide" in prompt and activity_message in prompt
+    assert "Flight lookup data is unfiltered route status" in prompt
+    assert secret not in prompt
+    if flight_times_out:
+        assert result["flight_results"] == "Flight research was unavailable."
+        assert result["flight_results"] in prompt and result["flight_results"] in result["answer"]
+    else:
+        assert FLIGHT_EVIDENCE_SCOPE in result["flight_results"]
+        assert "EX100" in result["flight_results"] and "EX100" in prompt
+    snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
+    assert snapshot.values["hotel_results"]["status"] == "success"
+    assert snapshot.values["flight_results"]["status"] == ("failed" if flight_times_out else "success")
+    assert snapshot.values["activity_results"]["status"] == ("empty" if flight_times_out else "failed")

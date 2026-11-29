@@ -22,6 +22,7 @@ from pydantic_models.trip_context import (
 from pydantic_models.trip_readiness import TripReadiness
 from services.request_policy import apply_request_policy
 from services.request_validation import check_request
+from services.research_outcome import FLIGHT_EVIDENCE_SCOPE, research_text
 from services.trip_brief_service import build_trip_brief
 from services.trip_context_service import (
     format_travel_period,
@@ -492,25 +493,21 @@ def generate_response_node(
 
     capabilities = request.capabilities
 
-    research_sections: list[str] = []
-
-    if TravelCapability.FLIGHTS in capabilities:
-        research_sections.append(
-            "FLIGHT RESEARCH:\n"
-            f"{state.get('flight_results', '') or 'No flight data available.'}"
-        )
-
-    if TravelCapability.HOTELS in capabilities:
-        research_sections.append(
-            "HOTEL RESEARCH:\n"
-            f"{state.get('hotel_results', '') or 'No hotel data available.'}"
-        )
-
-    if TravelCapability.ACTIVITIES in capabilities:
-        research_sections.append(
-            "ACTIVITY RESEARCH:\n"
-            f"{state.get('activity_results', '') or 'No activity data available.'}"
-        )
+    research_sections = []
+    research_notes = []
+    for capability, label, outcome in (
+        (TravelCapability.FLIGHTS, "Flight", state.get("flight_results")),
+        (TravelCapability.HOTELS, "Hotel", state.get("hotel_results")),
+        (TravelCapability.ACTIVITIES, "Activity", state.get("activity_results")),
+    ):
+        if capability not in capabilities:
+            continue
+        text = research_text(outcome, label) or f"{label} research was unavailable."
+        research_sections.append(f"{label.upper()} RESEARCH:\n{text}")
+        if not isinstance(outcome, dict) or outcome["status"] != "success":
+            research_notes.append(text)
+        if capability is TravelCapability.FLIGHTS:
+            research_notes.append(FLIGHT_EVIDENCE_SCOPE)
 
     research_context = (
         "\n\n".join(research_sections)
@@ -554,6 +551,11 @@ Response requirements:
   hotel details, URLs, or provider information.
 - Only present provider-specific facts when they are supported by
   the supplied research.
+- Flight lookup data is unfiltered route status. Never present it as evidence
+  of a fare, a schedule for the requested dates, or bookable availability.
+  Mention route records only as status examples, separate from the travel dates.
+- When research is unavailable or returned no results, give general guidance
+  where useful and use any available evidence from the other sources.
 - General planning suggestions are allowed when useful.
 - If you provide cost estimates that are not present in the research,
   clearly label them as estimates rather than live prices.
@@ -576,8 +578,14 @@ Response requirements:
         ]
     )
 
+    answer = response.text
+    if research_notes:
+        notes = "\n".join(f"- {note}" for note in research_notes)
+        answer = f"{answer}\n\n**Research notes**\n{notes}"
+        response = response.model_copy(update={"content": answer})
+
     return {
-        "final_answer": response.content,
+        "final_answer": answer,
         "terminal_response_type": ResponseType.TRAVEL_RESULT,
         "messages": [response],
     }

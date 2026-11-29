@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 
@@ -9,6 +10,11 @@ from services.location_resolver import (
     find_location_mentions,
     resolve_location_to_iata,
 )
+
+from services.research_outcome import FLIGHT_EVIDENCE_SCOPE, ResearchOutcome
+
+logger = logging.getLogger(__name__)
+FLIGHT_TIMEOUT_SECONDS = 15
 
 load_dotenv()
 os.environ["SSL_CERT_FILE"] = certifi.where()
@@ -172,9 +178,9 @@ def has_explicit_origin(
 def format_flight(
     flight: dict,
 ) -> str:
-    airline = flight.get("airline", {}).get("name") or "Unknown airline"
+    airline = (flight.get("airline") or {}).get("name") or "Unknown airline"
 
-    flight_number = flight.get("flight", {}).get("iata") or "Unknown flight number"
+    flight_number = (flight.get("flight") or {}).get("iata") or "Unknown flight number"
 
     status = flight.get("flight_status") or "Unknown"
 
@@ -237,85 +243,71 @@ Arrival:
 """.strip()
 
 
+def _failed_flight_lookup(reason: str) -> ResearchOutcome:
+    logger.warning("AviationStack route lookup failed (%s)", reason)
+    return {"status": "failed", "evidence": ""}
+
+
+def _is_flight_record(record: object) -> bool:
+    if not isinstance(record, dict):
+        return False
+    sections = [record.get(key) for key in ("airline", "flight", "departure", "arrival")]
+    return any(sections) and all(section is None or isinstance(section, dict) for section in sections)
+
+
 def search_flights_by_route(
     departure_iata: str | None,
     arrival_iata: str | None,
     limit: int = 10,
-) -> str:
+) -> ResearchOutcome:
     if not API_KEY:
-        return "Flight API error: AVIATIONSTACK_API_KEY is missing."
-
+        return _failed_flight_lookup("missing configuration")
     if limit < 1:
-        return "Flight search error: limit must be greater than zero."
-
+        return _failed_flight_lookup("invalid result limit")
     limit = min(limit, 100)
 
-    params = {
-        "access_key": API_KEY,
-        "limit": limit,
-    }
-
+    params = {"access_key": API_KEY, "limit": limit}
     if departure_iata:
         params["dep_iata"] = departure_iata
-
     if arrival_iata:
         params["arr_iata"] = arrival_iata
 
     try:
-        response = requests.get(
-            BASE_URL,
-            params=params,
-            timeout=30,
-        )
-
+        response = requests.get(BASE_URL, params=params, timeout=FLIGHT_TIMEOUT_SECONDS)
         response.raise_for_status()
         data = response.json()
-
-    except requests.exceptions.RequestException as exc:
-        return f"Flight API request failed: {exc}"
-
     except ValueError:
-        return "Flight API returned invalid JSON."
+        return _failed_flight_lookup("invalid JSON")
+    except requests.exceptions.Timeout:
+        return _failed_flight_lookup("timeout")
+    except requests.exceptions.RequestException:
+        return _failed_flight_lookup("request error")
 
+    if not isinstance(data, dict):
+        return _failed_flight_lookup("malformed payload")
     if "error" in data:
-        error = data["error"]
+        return _failed_flight_lookup("provider error")
+    records = data.get("data")
+    if not isinstance(records, list):
+        return _failed_flight_lookup("malformed records")
+    if not records:
+        return {"status": "empty", "evidence": ""}
 
-        return (
-            "Flight API error:\n"
-            f"Code: {error.get('code', 'Unknown')}\n"
-            f"Message: {error.get('message', 'Unknown error')}"
-        )
+    records = records[:limit]
+    if not all(_is_flight_record(record) for record in records):
+        return _failed_flight_lookup("malformed record")
 
-    flight_data = data.get("data", [])
-
-    if not flight_data:
-        route_text = ""
-
-        if departure_iata and arrival_iata:
-            route_text = f" for route {departure_iata} to {arrival_iata}"
-        elif departure_iata:
-            route_text = f" from {departure_iata}"
-        elif arrival_iata:
-            route_text = f" to {arrival_iata}"
-
-        return (
-            f"No live flight data found{route_text}.\n\n"
-            "Note: AviationStack provides live/status flight data, "
-            "not ticket prices."
-        )
-
-    if departure_iata and arrival_iata:
-        route_info = f"Live flights from {departure_iata} to {arrival_iata}"
-    elif departure_iata:
-        route_info = f"Live flights from {departure_iata}"
-    elif arrival_iata:
-        route_info = f"Live flights to {arrival_iata}"
-    else:
-        route_info = "Global live flights"
-
-    formatted_flights = [format_flight(flight) for flight in flight_data[:limit]]
-
-    return f"{route_info}\n\n" + "\n\n---\n\n".join(formatted_flights)
+    airports = []
+    if departure_iata:
+        airports.append(f"from {departure_iata}")
+    if arrival_iata:
+        airports.append(f"to {arrival_iata}")
+    heading = " ".join(["Flight status", *airports])
+    formatted_flights = "\n\n---\n\n".join(format_flight(record) for record in records)
+    return {
+        "status": "success",
+        "evidence": f"{heading}\n\n{FLIGHT_EVIDENCE_SCOPE}\n\n{formatted_flights}",
+    }
 
 
 def search_flights(

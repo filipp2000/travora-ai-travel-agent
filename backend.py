@@ -27,6 +27,7 @@ from pydantic_models.trip_readiness import (
     ReadinessIssue,
     TripReadiness,
 )
+from services.research_outcome import research_text
 from services.session_lifecycle import (
     SessionConflictError,
     cancel_pending_session,
@@ -425,6 +426,14 @@ def _get_interrupt_payload(
 # =========================================================
 
 
+def _public_research_fields(result: TravelState) -> dict[str, str]:
+    return {
+        "flight_results": research_text(result.get("flight_results"), "Flight"),
+        "hotel_results": research_text(result.get("hotel_results"), "Hotel"),
+        "activity_results": research_text(result.get("activity_results"), "Activity"),
+    }
+
+
 def run_travel_agent(
     user_input: str | None = None,
     thread_id: str | None = None,
@@ -606,15 +615,7 @@ def run_travel_agent(
                 else None
             ),
 
-            "flight_results": result.get(
-                "flight_results", ""
-            ),
-            "hotel_results": result.get(
-                "hotel_results", ""
-            ),
-            "activity_results": result.get(
-                "activity_results", ""
-            ),
+            **_public_research_fields(result),
             "itinerary": result.get(
                 "itinerary", ""
             ),
@@ -632,18 +633,7 @@ def run_travel_agent(
             "final_answer",
             "",
         ),
-        "flight_results": result.get(
-            "flight_results",
-            "",
-        ),
-        "hotel_results": result.get(
-            "hotel_results",
-            "",
-        ),
-        "activity_results": result.get(
-            "activity_results",
-            "",
-        ),
+        **_public_research_fields(result),
         "itinerary": result.get(
             "itinerary",
             "",
