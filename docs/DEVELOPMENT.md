@@ -11,8 +11,8 @@
 | Working tree at audit | Only an unstaged `.gitignore` entry for the temporary `TRAVORA_PRODUCTION_HANDOVER.md`. The handover was ignored and untracked. No staged or uncommitted application changes. The consolidation adds the three permanent documentation files only. |
 | Last roadmap item with reported functional acceptance | **1E**, committed in `3f6b080`, `83a49a2` and `b2f93f1`. The developer reported integration and real LangSmith smoke success. The current audit verified source and offline paths, including the remaining technical-clarification reapproval gap. |
 | Conversational UI baseline | **1F.1**, chat-first UI at `ddc43e0` (26 November 2026). At that baseline, scope replies rendered as travel results. Full UI acceptance is open. |
-| Current actionable roadmap item | **1F.2**, Reliability & E2E Testing. The developer approved checkpoints 1 and 2. Checkpoint 3, provider reliability and synthesis evidence, is next. [Checkpoint 2 evidence](#c7-1f-2-checkpoint-2) · [1F.1b closeout](#c7-1f-1b-closeout) |
-| Current verification | 117 offline Pytest cases, ten Node UI regressions and previous-source brief and technical clarification resume probes with `InMemorySaver`. 1F.1b separately verified layout, composer behavior and PDF export in a local browser. |
+| Current actionable roadmap item | **1F.2**, Reliability & E2E Testing. Checkpoint 4 was reviewed and checkpoint 5 passed local E2E verification. The development-environment smoke requires separate authorization. [Checkpoint 5 evidence](#c7-1f-2-checkpoint-5) · [Checkpoint 4 evidence](#c7-1f-2-checkpoint-4) |
+| Current verification | 141 offline Pytest cases, eleven Node UI regressions, concurrent ASGI scenarios, previous-source resume probes and local browser smoke through the application API and graph with deterministic dependencies. |
 
 Checkpoints 1–3 distinguish lifecycle completion from response content, preserve the current question or reviewed brief on unrelated input, and add standalone greeting intent. Explicit `BUILD` remains the only approval action. Review the current source for each affected path before editing. The agreed order after 1F.1a is 1F.1b UI refinement, 1F.2 reliability/E2E, then 1F.3 release readiness. The production boundary and broader roadmap remain unchanged. [Graph and approval paths](ARCHITECTURE.md#b4) · [Roadmap](#c3)
 
@@ -177,7 +177,7 @@ The latest agreed sequence is Release 1 conversational planning, followed by Rel
 | 1F.1 | Increment / 1F | Conversational UI | Committed in `ddc43e0`. Partial historical smoke. Open acceptance depends on the corrective increments. |
 | **1F.1a** | **Corrective sub-increment / 1F.1** | **Conversational Response Handling** | **Implemented and verified offline. Developer confirmed greeting rendering in the browser and authorized publication to the feature branch. Broader development smoke remains open.** |
 | 1F.1b | Sub-increment / 1F.1 (inferred) | UI/UX refinement | Checkpoint 1 approved. The developer confirmed the composer refinement after checkpoint 2. Closeout verification completed with local browser fixtures for PDF export. [Checkpoint verification](#c7-1f-1b) · [Closeout evidence](#c7-1f-1b-closeout) |
-| 1F.2 | Increment / 1F | Reliability & E2E testing | In progress. The developer approved approval revalidation and context propagation after offline verification. Provider reliability, security/concurrency and E2E work continue in later checkpoints. |
+| 1F.2 | Increment / 1F | Reliability & E2E testing | In progress. Checkpoints 1–4 reviewed. Local E2E smoke passed. Development-environment smoke and rollout decisions remain open. |
 | 1F.3 | Increment / 1F | Release readiness | Planned: docs, production checkpoint compatibility, regression/release gate, PR/merge/deploy when authorized |
 | Release 2 | Release | Post-generation draft approval/revision and follow-up | Future. Current completed plan is terminal in UI. Exact feature scope and approval workflow not finalized. |
 | Release 3 | Release | Grounded, structured travel outputs, pricing/provider reliability | Future. Immediate dangerous date/provider claims need handling in 1F.2 before release, not postponed wholesale to Release 3. |
@@ -267,7 +267,7 @@ Ordering below groups the issues by the current roadmap, not a new prioritizatio
 | UI scroll/layout polish | Native white scrollbar and differing panel heights visible, large whitespace. Synthetic welcome disappears | Checkpoint 1 uses content-driven panel heights, a bounded transcript, dark scrollbars and a compact empty state. Developer approved the checkpoint. |
 | Inaccurate trip dates | S7 page 1 shows 25 Nov 2026 flights and 1 Dec 2026 return, while the S6 approved start is 1 Feb 2027. The audit confirmed lost dates at the execution adapter and a route-only flight query. | 1F.2 checkpoint 2 restores timing in the execution and synthesis inputs. The flight query remains route-only. Provider semantics and generated date correctness still require verification. |
 | Duration/nights | S7 pages 2–4 state 7 nights but Day 7 departure. Ambiguity between days and nights | Explicit semantics and deterministic checks, no invented stay length. Unresolved |
-| Flights not real fares/availability | S2 AviationStack status endpoint accepts route only, S7 suggests selecting/booking current flights | Label limitations, no unsupported future availability/price, provider redesign later |
+| Flights not real fares/availability | S2 AviationStack status endpoint accepts route only, S7 suggests selecting/booking current flights | 1F.2 checkpoint 3 labels route-status scope in the result and bounds the synthesis instructions. Live model behavior and deterministic validation of generated claims remain open. |
 | Budget scope/currency | The audit sent an approved EUR 4000 total through the then-active path and observed `4000.0 EUR per night` in the mocked Tavily call. S7 reports `€400 USD (≈ €370)` and estimates. | 1F.2 checkpoint 2 preserves total and nightly scope and currency in the hotel query and synthesis input. Specific historical PDF attribution and live output quality remain open. |
 | Estimated arithmetic | Earlier $514 vs $504 sum, user said $10 discrepancy nonblocker | Defer structured cost arithmetic. Semantic accuracy higher priority |
 | Unspecified preferences | S6 brief preferences not specified, S7 museums/local cuisine preferences phrased as if provided | Investigate grounding/context inputs. Cause not proven |
@@ -276,10 +276,10 @@ Ordering below groups the issues by the current roadmap, not a new prioritizatio
 | Raw vs effective capabilities | Current 1C readiness checks raw context capability set. A destination-only itinerary can satisfy its readiness without origin. Execution policy expands when both endpoints exist | Verify product intent and effective readiness, avoid overbroad policy changes |
 | Incomplete update semantics | None means preserve, no clearing/removing capability. Conflicting date modes/end dates | Explicit semantics later. Do not solve incidentally in greeting fix |
 | Research context | The original `to_travel_request()` dropped exact dates, month, flexibility and budget scope. A technical airport correction also left the synthesis input text stale. | 1F.2 checkpoint 2 verifies the structured facts after edits and location corrections. Hotel and activity searches receive timing and other relevant context. Provider-specific evidence limitations remain open. |
-| Provider failures | Text strings for errors/no data, raw exception leak possibility, no retries/caching | Typed failure/evidence handling as needed, redaction and bounded I/O. Unresolved |
-| Async blocking | Sync graph/provider call in async FastAPI endpoint | Threadpool or proper async architecture before scale. Unresolved |
-| Session race | read/check/invoke/update not atomic. Multi-tab or concurrent requests | Per-thread concurrency/idempotency design and tests. Not solved by JS |
-| Approval version/stale brief | BUILD references thread but not specific reviewed revision | Current blocked UI mitigates local case. Server-side approval correctness must be reviewed |
+| Provider failures | The active wrappers previously returned raw errors and empty results as text alongside evidence. | 1F.2 checkpoint 3 distinguishes outcomes, prevents raw exception forwarding, and adds explicit timeouts. Retry and caching policies remain open. |
+| Async blocking | The async endpoint previously invoked the synchronous graph on the event loop. | FastAPI now dispatches the synchronous travel handler to its thread pool. ASGI liveness verified under one blocked action. Load and pool capacity remain unmeasured. |
+| Session race | Phase checks and graph writes are separate operations. | Checkpoint 4 rejects overlapping actions for the same thread in one process. Cross-worker coordination and crash-safe execution idempotency remain open. |
+| Approval version/stale brief | BUILD previously referenced only the thread. | The browser submits the reviewed brief revision. The backend compares it with the active interrupt under the same per-thread guard. |
 | Browser recovery | Blocked marker avoids unsafe retry, but lost response/START can orphan session. newTrip cancel failure may trap UI | Recovery endpoint/strategy deferred. No silent retries |
 | Session ownership | Opaque UUID is not authentication | Auth/access control/rate limiting before real-user rollout. Design not selected |
 | Checkpoint compatibility | Changed graph/schema, old pending production checkpoints | Explicit release migration/recovery plan. Do not blindly resume old states or delete data |
@@ -422,6 +422,40 @@ The developer approved checkpoint 1. The execution adapter now preserves exact d
 An offline probe generated and serialized a pending brief and a pending technical clarification with the graph and schemas at `e74f48e`. Both resumed on the current graph with `InMemorySaver`, retaining the approved dates, budget scope and effective capabilities. The probe also verified decoding the previous budget enum. PostgreSQL resume and live provider output remain unverified.
 
 The targeted suite passed 40 Pytest cases. The full offline command in [C4](#c4) passed 117 cases with the existing Starlette warning. `node --check static/script.js` and all ten Node UI regressions passed. The developer reviewed and approved this checkpoint. Checkpoint 3 covers provider reliability and how synthesis presents provider evidence.
+
+<a id="c7-1f-2-checkpoint-3"></a>
+
+### 1F.2 checkpoint 3 — Provider reliability and synthesis evidence
+
+The active AviationStack and Tavily wrappers distinguish successful evidence, empty responses and failures, with a single attempt and a 15-second HTTP timeout per lookup. Transport failures, invalid payloads and provider errors are reported with fixed messages and log categories. The graph preserves independently successful branches and renders the existing HTTP result fields as strings. Synthesis receives the usable evidence and explicit constraints for route-only flight status. Deterministic research notes in the answer identify unavailable or empty research and the limits of flight evidence.
+
+**Review evidence (29 November 2026).** The focused provider and ASGI suite passed 40 cases. Transport and SDK doubles verified timeout, HTTP failures, no data and malformed responses. Real application graph cases with mocked extraction, HTTP/SDK I/O and synthesis verified partial success, one synthesis call and the absence of raw provider details in the API, prompt and captured logs. The flight example used a record outside the approved dates and verified its route-status framing. A separate `InMemorySaver` probe resumed a pending brief created by the graph from `914e70a` and completed with a typed provider outcome.
+
+The full offline command in [C4](#c4) passed 134 cases with the existing Starlette warning. `node --check static/script.js` and all ten Node UI regressions passed. Live provider behavior, PostgreSQL and semantic compliance of live synthesis remain unverified. Developer review gates checkpoint 4.
+
+<a id="c7-1f-2-checkpoint-4"></a>
+
+### 1F.2 checkpoint 4 — Session concurrency and brief revision
+
+The synchronous FastAPI handler offloads the graph and provider work to its thread pool. The backend claims a thread across phase validation and graph resume or cancellation and rejects conflicts with HTTP 409 without waiting for the competing action. The claim is scoped to the server process. BUILD is bound to the reviewed interrupt ID exposed as `brief_revision`. A missing or malformed revision receives HTTP 422. A stale revision on a pending brief receives HTTP 409. A browser snapshot without the revision keeps Edit available so the user can review the brief again.
+
+**Review evidence (29 November 2026).** The focused API and session suite passed 57 cases. Controlled concurrent ASGI tests with the application graph, `InMemorySaver` and dependency doubles verified BUILD/BUILD, EDIT/BUILD and CANCEL/REPLY. Each competing action received 409 while the first action held the thread. Health checks and an independent thread's REPLY continued within the same event loop. The duplicate BUILD performed research once, an edit invalidated the prior revision, and cancellation rejected subsequent replies. A previous-source pending brief from `914e70a` resumed after re-review in a separate offline probe.
+
+The full offline command in [C4](#c4) passed 141 cases with the existing Starlette warning. `node --check static/script.js` and eleven Node UI regressions passed. The process-local claim does not coordinate multiple workers or replicas. Session ownership, rate limiting and durable execution idempotency remain open rollout decisions. PostgreSQL concurrency, live providers and the browser flow against the running service remain unverified. Developer review gates checkpoint 5.
+
+<a id="c7-1f-2-checkpoint-5"></a>
+
+### 1F.2 checkpoint 5 — Browser E2E and release evidence
+
+Run the [browser smoke server](../tests/browser_smoke_server.py) from the repository root with `uv run --offline --locked --no-sync --no-cache python -m tests.browser_smoke_server`. Open `http://127.0.0.1:8765/` in a fresh tab. The server binds to loopback, mounts the real UI and uses the real FastAPI route and LangGraph topology. It substitutes extraction, synthesis and research providers, uses `InMemorySaver` with the production serializer, disables tracing and skips the PostgreSQL startup lifecycle. The browser loads the CDNs configured by the template.
+
+1. Send `Hi`, then `Plan a trip to Rome.` and `Three flexible days for two.`. Verify the greeting appears in chat, the Rome brief says three days and export controls stay hidden.
+2. Select Edit details, send `Make it four days.` and refresh. Verify the four-day brief and chat history survive refresh. Click Build Plan. Verify the rendered itinerary and flight research note. Server logs should show one flight lookup, one hotel lookup and one synthesis after BUILD. Inspect the result DOM for the two fixture links. The unsafe link retains its label without actionable attributes and the HTTPS link stays intact. Verify Copy and exercise Download PDF.
+3. Start a new trip, send `Plan a trip to London.` and select Cancel Trip. Verify the UI returns to its starting state. Send `Plan a trip to Paris.`. The fixture lets the real graph process that START and replaces its HTTP response with 503. Refresh, confirm the blocked state survives without a retry, then select New Trip and verify an independent London request can collect details.
+
+**Review evidence (29 November 2026).** The Codex in-app browser passed all three scenarios. The result showed the flight limitation, preserved the safe link, removed the unsafe link attributes and enabled Copy and Download PDF only for generated output. Copy returned the fixture itinerary. PDF export completed without an application error. Saved PDF pagination was previously verified in 1F.1b. The server log showed exactly one flight lookup, hotel lookup and synthesis, and a single injected 503 without automatic replay. The full offline Pytest command in [C4](#c4) passed 141 cases with the existing Starlette warning. `node --check static/script.js` and all eleven Node UI regressions passed.
+
+**Open for the Release 1 gates.** The local run establishes the browser/API/graph contract with deterministic dependencies. Development Neon checkpoint resume, live provider output and LangSmith trace verification require a separately authorized development-environment smoke. Multi-worker coordination, durable idempotency, session ownership, rate limiting and production checkpoint compatibility remain open. The existing [release gates](#c6) apply before publication to production.
 
 <a id="c8"></a>
 
