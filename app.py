@@ -1,3 +1,4 @@
+import logging
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,13 +9,18 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from pydantic_models.api_request import TravelRequestBody
 
 from backend import (
     checkpointer,
     db_pool,
     run_travel_agent,
 )
+from pydantic_models.api_request import TravelRequestBody
+from pydantic_models.api_response import TravelResponse
+from services.session_lifecycle import SessionConflictError
+
+logger = logging.getLogger(__name__)
+
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -70,45 +76,41 @@ async def home(request: Request):
     return templates.TemplateResponse(request=request, name="index.html", context={})
 
 
-@app.post("/api/travel")
-async def travel_planner(request_data: TravelRequestBody):
+@app.post("/api/travel", response_model=TravelResponse)
+def travel_planner(request_data: TravelRequestBody):
     try:
-        user_message = request_data.message.strip()
-
-        if not user_message:
-            return JSONResponse(
-                status_code=400,
-                content={"success": False, "error": "Message cannot be empty."},
-            )
-
-        # Hand off the validated request to the LangGraph workflow.
+        # Request validation is handled by TravelRequestBody.
         result = run_travel_agent(
-            user_input=user_message, thread_id=request_data.thread_id
+            user_input=request_data.message,
+            thread_id=request_data.thread_id,
+            action=request_data.action,
+            brief_revision=request_data.brief_revision,
         )
 
-        # Return plain application data back to the client as JSON.
+        return TravelResponse.model_validate(result)
+
+    except SessionConflictError as exc:
+        # Unknown, completed or cancelled threads
+        # cannot receive clarification replies.
         return JSONResponse(
+            status_code=409,
             content={
-                "success": True,
-                # Used by the frontend to decide whether the
-                # thread must be preserved for clarification.
-                "status": result["status"],
-                "thread_id": result["thread_id"],
-                "answer": result["answer"],
-                "flight_results": result.get("flight_results", ""),
-                "hotel_results": result.get("hotel_results", ""),
-                "activity_results": result.get("activity_results", ""),
-                "itinerary": result.get("itinerary", ""),
-            }
+                "success": False,
+                "error": str(exc),
+            },
         )
 
-    # TODO: Exception handling returns raw exceptions on client side. This is not ideal for production. Consider logging the error and returning a generic error message instead.
-    except Exception as e:
-        print("ERROR:", e)
-        traceback.print_exc()
+    except Exception:
+        # Keep error details in server logs,
+        # not in API response.
+        logger.exception("Travel request failed")
 
         return JSONResponse(
-            status_code=500, content={"success": False, "error": str(e)}
+            status_code=500,
+            content={
+                "success": False,
+                "error": ("An unexpected error occurred. Please try again."),
+            },
         )
 
 

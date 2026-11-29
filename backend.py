@@ -7,23 +7,54 @@ from dotenv import load_dotenv
 from langchain_core.messages import HumanMessage
 from langchain_groq import ChatGroq
 from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from pydantic_models.api_request import SessionAction
+from pydantic_models.api_response import ResponseType, SessionStatus
+from pydantic_models.travel_request import (
+    BudgetScope,
+    RequestCheck,
+    RequestIntent,
+    TravelCapability,
+    TravelRequest,
+)
+from pydantic_models.trip_context import TripContext
+from pydantic_models.trip_readiness import (
+    ReadinessIssue,
+    TripReadiness,
+)
+from services.research_outcome import research_text
+from services.session_lifecycle import (
+    SessionConflictError,
+    cancel_pending_session,
+    claim_session_action,
+    require_pending_session,
+)
 from workflow.nodes import (
     activities_node,
+    ask_trip_details_node,
+    assess_trip_readiness_node,
     check_request_node,
     clarify_request_node,
     flight_node,
     generate_response_node,
     hotel_node,
     join_services_node,
+    present_trip_brief_node,
     scope_response_node,
     understand_request_node,
 )
-from workflow.routing import route_after_check, route_after_understanding
+from workflow.routing import (
+    route_after_brief_decision,
+    route_after_check,
+    route_after_location_correction,
+    route_after_readiness,
+    route_after_understanding,
+)
 from workflow.state import TravelState
 
 # =========================================================
@@ -100,6 +131,18 @@ graph.add_node(
     ),
 )
 
+# Determine whether the accumulated trip information is complete.
+graph.add_node(
+    "assess_trip_readiness",
+    assess_trip_readiness_node,
+)
+
+# Ask for missing details and pause the current LangGraph thread.
+graph.add_node(
+    "ask_trip_details",
+    ask_trip_details_node,
+)
+
 # Deterministically check whether the parsed request has
 # enough valid information to execute the requested services.
 graph.add_node(
@@ -152,8 +195,14 @@ graph.add_node(
 
 
 # ---------------------------------------------------------
-# Response node
+# Brief and final Response node
 # ---------------------------------------------------------
+
+# Human confirmation gate between readiness and execution.
+graph.add_node(
+    "present_trip_brief",
+    present_trip_brief_node,
+)
 
 graph.add_node(
     "generate_response_node",
@@ -177,9 +226,37 @@ graph.add_conditional_edges(
     "understand_request",
     route_after_understanding,
     [
-        "check_request",
+        "assess_trip_readiness",
+        "ask_trip_details",
+        "present_trip_brief",
         "scope_response",
     ],
+)
+
+# Decide whether to ask for information or continue to trip brief.
+graph.add_conditional_edges(
+    "assess_trip_readiness",
+    route_after_readiness,
+    [
+        "ask_trip_details",
+        "present_trip_brief",
+    ],
+)
+
+graph.add_conditional_edges(
+    "present_trip_brief",
+    route_after_brief_decision,
+    [
+        "understand_request",
+        "check_request",
+    ],
+)
+
+# After receiving a clarification, interpret the user's reply
+# using the accumulated context from the same LangGraph thread.
+graph.add_edge(
+    "ask_trip_details",
+    "understand_request",
 )
 
 # These are all valid destinations that route_after_check()
@@ -205,11 +282,11 @@ graph.add_conditional_edges(
 )
 
 
-# After clarification is supplied and validated again,
-# route into the appropriate capability nodes.
-graph.add_edge(
+# Location corrections must pass readiness and renewed brief approval.
+graph.add_conditional_edges(
     "clarify_request",
-    "check_request",
+    route_after_location_correction,
+    ["clarify_request", "assess_trip_readiness"],
 )
 
 
@@ -279,7 +356,31 @@ db_pool = ConnectionPool(
     open=False,
 )
 
-checkpointer = PostgresSaver(db_pool)
+# Explicitly allow only our trusted domain models and enums
+# to be reconstructed from persisted LangGraph checkpoints.
+checkpoint_serializer = JsonPlusSerializer(
+    allowed_msgpack_modules=[
+        ResponseType,
+        RequestIntent,
+        TravelCapability,
+        TravelRequest,
+        RequestCheck,
+        BudgetScope,
+        # Older checkpoints may refer to the original module path.
+        ("pydantic_models.trip_context", "BudgetScope"),
+        TripContext,
+        ReadinessIssue,
+        TripReadiness,
+    ],
+    # Never fall back to Python pickle deserialization.
+    pickle_fallback=False,
+)
+
+# Keep the existing Neon connection pool and checkpointing.
+checkpointer = PostgresSaver(
+    db_pool,
+    serde=checkpoint_serializer,
+)
 
 travel_graph = graph.compile(
     checkpointer=checkpointer,
@@ -291,25 +392,13 @@ travel_graph = graph.compile(
 # =========================================================
 
 
-def _has_pending_interrupt(config: dict) -> bool:
-    """
-    Check whether the current thread is waiting for
-    clarification from the user.
-    """
-
-    # Get the current state of the graph.
-    snapshot = travel_graph.get_state(config)
-
-    # Return True if bool(x) is True for any x in the iterable.
-    return any(task.interrupts for task in snapshot.tasks)
-
-
-def _get_interrupt_question(
+def _get_interrupt_payload(
     result: dict,
-) -> str | None:
+) -> dict | None:
     """
-    Extract the clarification question returned by
-    LangGraph's interrupt() mechanism.
+    Extract the full interrupt payload from LangGraph.
+
+    Supports both trip-details and trip-brief interrupts.
     """
 
     interrupts = result.get("__interrupt__", ())
@@ -317,16 +406,22 @@ def _get_interrupt_question(
     if not interrupts:
         return None
 
-    interrupt_value = getattr(
+    value = getattr(
         interrupts[0],
         "value",
         interrupts[0],
     )
 
-    if isinstance(interrupt_value, dict):
-        return interrupt_value.get("question")
+    if isinstance(value, dict):
+        if value.get("type") == "trip_brief":
+            return {**value, "brief_revision": interrupts[0].id}
+        return value
 
-    return str(interrupt_value)
+    # Compatibility for interrupts that only return text.
+    return {
+        "type": "clarification",
+        "question": str(value),
+    }
 
 
 # =========================================================
@@ -334,51 +429,123 @@ def _get_interrupt_question(
 # =========================================================
 
 
+def _public_research_fields(result: TravelState) -> dict[str, str]:
+    return {
+        "flight_results": research_text(result.get("flight_results"), "Flight"),
+        "hotel_results": research_text(result.get("hotel_results"), "Hotel"),
+        "activity_results": research_text(result.get("activity_results"), "Activity"),
+    }
+
+
 def run_travel_agent(
-    user_input: str,
+    user_input: str | None = None,
     thread_id: str | None = None,
+    *,
+    action: SessionAction,
+    brief_revision: str | None = None,
 ) -> dict:
     """
-    Start a new planning session or resume a workflow
-    that is waiting for clarification.
+    Execute an explicit session action.
 
-    Thread lifecycle:
-    - Independent request -> new thread.
-    - Clarification required -> keep the thread.
-    - Clarification response -> resume the same thread.
-    - Completed workflow -> thread is considered closed.
+    START  -> always create a new LangGraph thread.
+    REPLY  -> resume only an interrupted, active thread.
+    CANCEL -> persist cancellation without executing research.
     """
 
-    result: dict
-    active_thread_id: str
+    # --------------------------------------------------
+    # 1. Cancel existing planning session
+    # --------------------------------------------------
+    if action == SessionAction.CANCEL:
+        if thread_id is None:
+            raise ValueError("Cancel requires a thread_id.")
 
-    # -----------------------------------------------------
-    # Resume only if this thread is actually interrupted.
-    # -----------------------------------------------------
-    if thread_id:
-        resume_config = {
-            "configurable": {
-                "thread_id": thread_id,
-            }
+        # Persist cancellation without running any graph nodes.
+        with claim_session_action(thread_id):
+            cancel_pending_session(travel_graph, thread_id)
+
+        return {
+            "status": SessionStatus.CANCELLED,
+            "response_type": ResponseType.MESSAGE,
+            "thread_id": thread_id,
+            "answer": "Trip planning cancelled.",
         }
 
-        if _has_pending_interrupt(resume_config):
-            active_thread_id = thread_id
+    # --------------------------------------------------
+    # 2. Resume an existing clarification
+    # --------------------------------------------------
 
-            result = travel_graph.invoke(
-                Command(resume=user_input),
-                config=resume_config,
+    elif action in {
+        SessionAction.REPLY,
+        SessionAction.EDIT,
+        SessionAction.BUILD,
+    }:
+        if thread_id is None:
+            raise ValueError("This session action requires a thread_id.")
+
+        # -------------------------------------------------
+        # Normal clarification reply.
+        # -------------------------------------------------
+        if action == SessionAction.REPLY:
+            if user_input is None:
+                raise ValueError("Reply requires a message.")
+
+            expected_types = (
+                "trip_details",
+                "clarification",
             )
 
-        else:
-            # The thread is completed, stale, or unknown.
-            # Never reuse it for a new independent request.
-            thread_id = None
+            # Existing clarification nodes expect a string.
+            resume_value = user_input
 
-    # -----------------------------------------------------
-    # No resumable thread -> start a new planning session.
-    # -----------------------------------------------------
-    if not thread_id:
+        # -------------------------------------------------
+        # Edit an existing trip brief.
+        # -------------------------------------------------
+        elif action == SessionAction.EDIT:
+            if user_input is None:
+                raise ValueError("Edit requires a message.")
+
+            expected_types = ("trip_brief",)
+
+            resume_value = {
+                "action": "edit",
+                "message": user_input,
+            }
+
+        # -------------------------------------------------
+        # Explicitly approve the current trip brief.
+        # -------------------------------------------------
+        else:
+            if brief_revision is None:
+                raise ValueError("Build requires the reviewed brief revision.")
+            expected_types = ("trip_brief",)
+
+            # No user message or LLM interpretation needed.
+            resume_value = {
+                "action": "build",
+            }
+
+        # Reject invalid transitions before graph execution.
+        active_thread_id = thread_id
+        with claim_session_action(thread_id):
+            config = require_pending_session(
+                travel_graph,
+                thread_id,
+                expected_interrupt_types=expected_types,
+                brief_revision=brief_revision if action == SessionAction.BUILD else None,
+            )
+            result = travel_graph.invoke(
+                Command(resume=resume_value),
+                config=config,
+            )
+
+    # --------------------------------------------------
+    # 3. Start a completely independent trip
+    # --------------------------------------------------
+    elif action == SessionAction.START:
+        if user_input is None or thread_id is not None:
+            raise ValueError("Invalid new trip request.")
+
+        # Each new trip gets an independent checkpoint thread.
         active_thread_id = f"trip_{uuid.uuid4().hex}"
 
         config = {
@@ -387,18 +554,25 @@ def run_travel_agent(
             }
         }
 
+        # Initialize all state required by the current workflow.
         initial_state: TravelState = {
             "messages": [HumanMessage(content=user_input)],
             "user_query": user_input,
-            # Request understanding / validation
+            # Conversational trip context
+            "trip_context": TripContext(),
+            # Readiness and clarification
+            "trip_readiness": None,
+            "pending_question": None,
+            # Session lifecycle
+            "session_cancelled": False,
+            # Existing execution request and validation.
             "parsed_request": None,
             "request_check": None,
-            # Service results are scoped to this trip.
+            # Results from external travel services.
             "flight_results": "",
             "hotel_results": "",
             "activity_results": "",
-            # Generated outputs are also scoped
-            # to this planning session.
+            # Generated outputs.
             "itinerary": "",
             "final_answer": "",
         }
@@ -408,33 +582,46 @@ def run_travel_agent(
             config=config,
         )
 
-    # -----------------------------------------------------
-    # The graph paused and needs user clarification.
-    # -----------------------------------------------------
-    clarification_question = _get_interrupt_question(result)
+    else:
+        raise ValueError(f"Unsupported session action: {action}")
 
-    if clarification_question:
+    # -----------------------------------------------------
+    # The graph paused to Handle clarification or trip brief interruption.
+    # -----------------------------------------------------
+    interrupt_payload = _get_interrupt_payload(result)
+
+    if interrupt_payload is not None:
+        is_confirmation = (
+            interrupt_payload.get("type") == "trip_brief"
+        )
+
         return {
-            "status": "requires_input",
-            # The frontend must preserve this ID
-            # until the clarification is answered.
+            "status": (
+                SessionStatus.REQUIRES_CONFIRMATION
+                if is_confirmation
+                else SessionStatus.REQUIRES_INPUT
+            ),
+            "response_type": (
+                ResponseType.TRIP_BRIEF
+                if is_confirmation
+                else ResponseType.CLARIFICATION
+            ),
             "thread_id": active_thread_id,
-            "answer": clarification_question,
-            "flight_results": result.get(
-                "flight_results",
-                "",
+            "answer": interrupt_payload.get(
+                "question", ""
             ),
-            "hotel_results": result.get(
-                "hotel_results",
-                "",
+
+            # Included only at the trip brief gate.
+            "brief": (
+                interrupt_payload.get("brief")
+                if is_confirmation
+                else None
             ),
-            "activity_results": result.get(
-                "activity_results",
-                "",
-            ),
+            "brief_revision": interrupt_payload.get("brief_revision"),
+
+            **_public_research_fields(result),
             "itinerary": result.get(
-                "itinerary",
-                "",
+                "itinerary", ""
             ),
         }
 
@@ -443,24 +630,14 @@ def run_travel_agent(
     # PostgreSQL but is considered closed by the product.
     # -----------------------------------------------------
     return {
-        "status": "completed",
+        "status": SessionStatus.COMPLETED,
+        "response_type": result["terminal_response_type"],
         "thread_id": active_thread_id,
         "answer": result.get(
             "final_answer",
             "",
         ),
-        "flight_results": result.get(
-            "flight_results",
-            "",
-        ),
-        "hotel_results": result.get(
-            "hotel_results",
-            "",
-        ),
-        "activity_results": result.get(
-            "activity_results",
-            "",
-        ),
+        **_public_research_fields(result),
         "itinerary": result.get(
             "itinerary",
             "",
