@@ -1,4 +1,6 @@
+from datetime import date
 from enum import StrEnum
+
 from pydantic import BaseModel, Field
 
 
@@ -16,6 +18,14 @@ class TravelCapability(StrEnum):
     HOTELS = "hotels"
     ITINERARY = "itinerary"
     ACTIVITIES = "activities"
+
+
+TRAVEL_MONTH_PATTERN = r"^(?:\d{4}-(?:0[1-9]|1[0-2])|(?:0[1-9]|1[0-2]))$"
+
+
+class BudgetScope(StrEnum):
+    TOTAL_TRIP = "total_trip"
+    PER_NIGHT = "per_night"
 
 
 # What the parsed user request
@@ -42,6 +52,10 @@ class TravelRequest(BaseModel):
         default=None,
         description=("Duration of the trip in days."),
     )
+    start_date: date | None = None
+    end_date: date | None = None
+    travel_month: str | None = Field(default=None, pattern=TRAVEL_MONTH_PATTERN)
+    dates_flexible: bool = False
 
     budget_amount: float | None = Field(
         default=None,
@@ -51,6 +65,7 @@ class TravelRequest(BaseModel):
         default=None,
         description=("Currency code such as USD or EUR when a budget is provided."),
     )
+    budget_scope: BudgetScope | None = None
 
     travelers: int | None = Field(
         default=None,

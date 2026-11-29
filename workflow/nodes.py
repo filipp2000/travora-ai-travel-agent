@@ -9,7 +9,12 @@ from langgraph.types import interrupt
 
 from llm.request_parser import extract_trip_turn
 from pydantic_models.api_response import ResponseType
-from pydantic_models.travel_request import RequestIntent, TravelCapability
+from pydantic_models.travel_request import (
+    BudgetScope,
+    RequestIntent,
+    TravelCapability,
+    TravelRequest,
+)
 from pydantic_models.trip_context import (
     TripContext,
     TripContextUpdate,
@@ -19,6 +24,7 @@ from services.request_policy import apply_request_policy
 from services.request_validation import check_request
 from services.trip_brief_service import build_trip_brief
 from services.trip_context_service import (
+    format_travel_period,
     merge_trip_context,
     to_travel_request,
 )
@@ -299,10 +305,18 @@ def check_request_node(
     if parsed_request is None:
         raise ValueError("Parsed request is missing.")
 
-    result = check_request(parsed_request)
+    context = state.get("trip_context")
+    if context is not None:
+        # Older pending briefs can have an execution request missing dates and scope.
+        parsed_request = to_travel_request(
+            context,
+            intent=parsed_request.intent,
+            approved_capabilities=parsed_request.capabilities,
+        )
 
     return {
-        "request_check": result,
+        "parsed_request": parsed_request,
+        "request_check": check_request(parsed_request),
     }
 
 
@@ -346,12 +360,6 @@ def clarify_request_node(
     # The current clarification node expects one location answer.
     answer_text = str(answer).strip()
 
-    updated_request = parsed_request.model_copy(
-        update={
-            field: answer_text,
-        }
-    )
-
     # Keep the accumulated trip context consistent with the
     # clarified execution request.
     current_context = state.get("trip_context") or TripContext()
@@ -361,12 +369,20 @@ def clarify_request_node(
         TripContextUpdate(**{field: answer_text}),
     )
 
+    updated_request = to_travel_request(
+        updated_context,
+        intent=parsed_request.intent,
+        approved_capabilities=parsed_request.capabilities,
+    )
+    updated_check = check_request(updated_request)
+
     return {
         "parsed_request": updated_request,
         "trip_context": updated_context,
-        "request_check": check_request(updated_request),
+        "request_check": updated_check,
         "brief_decision": None,
         "repeat_pending_phase": False,
+        "user_query": answer_text if updated_check.ready else state["user_query"],
         "messages": [HumanMessage(content=answer_text)],
     }
 
@@ -390,6 +406,17 @@ def flight_node(
     }
 
 
+def _web_research_context(request: TravelRequest) -> list[str]:
+    context = []
+    if period := format_travel_period(request):
+        context.append(f"travel period: {period}")
+    if request.travelers is not None:
+        context.append(f"for {request.travelers} travelers")
+    if request.preferences:
+        context.append("preferences: " + ", ".join(request.preferences))
+    return context
+
+
 # Hotel node
 def hotel_node(
     state: TravelState,
@@ -402,13 +429,15 @@ def hotel_node(
     query_parts = [f"Best hotels in {request.destination}"]
 
     if request.budget_amount is not None and request.budget_currency:
-        query_parts.append(
-            f"under {request.budget_amount} {request.budget_currency} per night"
-        )
+        budget = f"{request.budget_amount} {request.budget_currency}"
+        if request.budget_scope is BudgetScope.PER_NIGHT:
+            query_parts.append(f"under {budget} per night")
+        elif request.budget_scope is BudgetScope.TOTAL_TRIP:
+            query_parts.append(
+                f"budget-friendly options within an overall trip budget of {budget}"
+            )
 
-    if request.preferences:
-        query_parts.append("preferences: " + ", ".join(request.preferences))
-
+    query_parts.extend(_web_research_context(request))
     hotel_results = tavily_search(". ".join(query_parts))
 
     return {
@@ -425,9 +454,11 @@ def activities_node(
     if request is None:
         raise ValueError("Parsed request is missing.")
 
-    query = f"Best attractions, sightseeing and things to do in {request.destination}"
-
-    activity_results = tavily_search(query)
+    query_parts = [
+        f"Best attractions, sightseeing and things to do in {request.destination}",
+        *_web_research_context(request),
+    ]
+    activity_results = tavily_search(". ".join(query_parts))
 
     return {
         "activity_results": activity_results,
@@ -503,7 +534,7 @@ def generate_response_node(
     prompt = f"""
 Create the final response for this travel request.
 
-Original user request:
+Latest accepted trip input:
 {state["user_query"]}
 
 Structured request:
@@ -513,6 +544,7 @@ Available research:
 {research_context}
 
 Response requirements:
+- Use the structured request as the source of truth if the latest input or research conflicts with it.
 - Answer only the capabilities requested by the user.
 - Do not add unrelated sections.
 {itinerary_instruction}
@@ -525,7 +557,8 @@ Response requirements:
 - General planning suggestions are allowed when useful.
 - If you provide cost estimates that are not present in the research,
   clearly label them as estimates rather than live prices.
-- Respect the user's duration, budget, travelers, and preferences.
+- Respect the user's travel period, duration, budget scope and currency,
+  travelers, and preferences.
 - If live information is unavailable, say so clearly instead of guessing.
 - Keep the response practical, clear, and reasonably concise.
 """

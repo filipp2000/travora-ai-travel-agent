@@ -1,4 +1,5 @@
 import importlib
+import json
 from datetime import date
 from unittest.mock import Mock
 
@@ -10,7 +11,7 @@ from pydantic import ValidationError
 
 from pydantic_models.api_response import ResponseType, TravelResponse
 from pydantic_models.travel_request import RequestIntent, TravelCapability
-from pydantic_models.trip_context import TripContextUpdate, TripTurn
+from pydantic_models.trip_context import BudgetScope, TripContextUpdate, TripTurn
 
 
 THREAD_ID = "trip_" + "a" * 32
@@ -289,8 +290,11 @@ def test_technical_location_correction_requires_fresh_approval(
             capabilities={TravelCapability.FLIGHTS},
             origin="Unknown departure",
             destination="Rome",
-            dates_flexible=True,
+            travel_month="2099-06",
             travelers=2,
+            budget_amount=4000,
+            budget_currency="EUR",
+            budget_scope=BudgetScope.TOTAL_TRIP,
         ),
     ))
     flights = Mock(return_value="Route information.")
@@ -357,6 +361,12 @@ def test_technical_location_correction_requires_fresh_approval(
         assert finished.json()["response_type"] == "travel_result"
         flights.assert_called_once_with(departure_iata="ATH", arrival_iata="FCO")
         synthesize.assert_called_once()
+        prompt = synthesize.call_args.args[0][-1].content
+        assert "Latest accepted trip input:\nAthens" in prompt
+        request = json.loads(prompt.split("Structured request:\n", 1)[1].split("\n\n", 1)[0])
+        assert request["origin"] == "Athens"
+        assert request["travel_month"] == updated["brief"]["travel_period"] == "2099-06"
+        assert request["budget_scope"] == updated["brief"]["budget"]["scope"] == "total_trip"
     else:
         assert finished.json()["status"] == "cancelled"
         assert act("build").status_code == 409
@@ -528,10 +538,12 @@ def test_unchanged_edit_preserves_the_reviewed_request_for_explicit_build(
     assert built.json()["response_type"] == "travel_result"
     assert extract.call_count == 2
     flights.assert_called_once_with(departure_iata="ATH", arrival_iata="FCO")
-    search.assert_called_once_with("Best hotels in Rome")
+    search.assert_called_once_with(
+        "Best hotels in Rome. travel period: Flexible dates. for 2 travelers"
+    )
     synthesize.assert_called_once()
     prompt = synthesize.call_args.args[0][-1].content
-    assert f"Original user request:\n{original}" in prompt
+    assert f"Latest accepted trip input:\n{original}" in prompt
     assert f"\n{message}\n" not in prompt
     assert before["parsed_request"].model_dump_json(exclude_none=True) in prompt
 
@@ -604,3 +616,122 @@ def test_material_edit_can_reopen_details_and_require_a_new_brief(
     assert reply.json()["brief"]["travel_period"] != original_brief["travel_period"]
     assert reply.json()["brief"]["destination"] == "Rome"
     synthesize.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("period_update", "period", "scope", "hotel_budget"),
+    [
+        (
+            {"start_date": date(2099, 5, 1), "end_date": date(2099, 5, 3)},
+            "2099-05-01 to 2099-05-03",
+            BudgetScope.TOTAL_TRIP,
+            "budget-friendly options within an overall trip budget of 4000.0 EUR",
+        ),
+        (
+            {"travel_month": "2099-06"},
+            "2099-06",
+            BudgetScope.PER_NIGHT,
+            "under 180.0 EUR per night",
+        ),
+        (
+            {"dates_flexible": True},
+            "Flexible dates",
+            None,
+            None,
+        ),
+    ],
+    ids=["exact_total", "month_nightly", "flexible_no_budget"],
+)
+def test_edited_brief_context_reaches_research_and_synthesis(
+    offline_app, monkeypatch, period_update, period, scope, hotel_budget,
+):
+    client, backend, _ = offline_app
+    amount = {BudgetScope.TOTAL_TRIP: 4000, BudgetScope.PER_NIGHT: 180}.get(scope)
+    currency = "EUR" if scope else None
+    extract = Mock(side_effect=[
+        TripTurn(
+            intent=RequestIntent.TRAVEL,
+            update=TripContextUpdate(
+                capabilities={TravelCapability.HOTELS, TravelCapability.ACTIVITIES},
+                destination="Paris",
+                travel_month="2099-04",
+                add_preferences=["Nightlife"],
+            ),
+        ),
+        TripTurn(
+            intent=RequestIntent.TRAVEL,
+            update=TripContextUpdate(
+                destination="Rome",
+                travelers=2,
+                budget_amount=amount,
+                budget_currency=currency,
+                budget_scope=scope,
+                add_preferences=["Museums"],
+                remove_preferences=["Nightlife"],
+                **period_update,
+            ),
+        ),
+    ])
+    flights = Mock(side_effect=AssertionError("Flights were not approved."))
+    search = Mock(return_value="Web research.")
+    synthesize = Mock(return_value=AIMessage(content="Travel recommendations."))
+    monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract)
+    monkeypatch.setattr("workflow.nodes.search_flights_by_route", flights)
+    monkeypatch.setattr("workflow.nodes.tavily_search", search)
+    monkeypatch.setattr(type(backend.llm), "invoke", synthesize)
+
+    started = client.post("/api/travel", json={
+        "action": "start", "message": "Find hotels and activities in Paris.",
+    })
+    assert started.status_code == 200
+    thread_id = started.json()["thread_id"]
+    edited = client.post("/api/travel", json={
+        "action": "edit", "thread_id": thread_id, "message": "Update the trip to Rome.",
+    })
+    assert edited.status_code == 200
+    assert edited.json()["response_type"] == "trip_brief"
+    brief = edited.json()["brief"]
+    assert brief["destination"] == "Rome"
+    assert brief["travel_period"] == period
+    assert brief["preferences"] == ["Museums"]
+    assert brief["capabilities"] == ["activities", "hotels"]
+    assert brief["budget"] == (
+        {"amount": amount, "currency": currency, "scope": scope.value} if scope else None
+    )
+    search.assert_not_called()
+    synthesize.assert_not_called()
+
+    built = client.post("/api/travel", json={"action": "build", "thread_id": thread_id})
+    assert built.status_code == 200
+    assert built.json()["response_type"] == "travel_result"
+    flights.assert_not_called()
+    queries = [call.args[0] for call in search.call_args_list]
+    assert len(queries) == 2
+    for query in queries:
+        assert "Rome" in query and period in query
+        assert "2 travelers" in query and "Museums" in query
+        assert "Paris" not in query and "2099-04" not in query and "Nightlife" not in query
+    hotel_query = next(query for query in queries if query.startswith("Best hotels"))
+    activity_query = next(query for query in queries if query.startswith("Best attractions"))
+    if scope is not None:
+        assert hotel_budget in hotel_query
+        assert "EUR" not in activity_query
+    else:
+        assert "budget" not in hotel_query
+    if scope is BudgetScope.TOTAL_TRIP:
+        assert "per night" not in hotel_query
+
+    synthesize.assert_called_once()
+    prompt = synthesize.call_args.args[0][-1].content
+    request = json.loads(prompt.split("Structured request:\n", 1)[1].split("\n\n", 1)[0])
+    assert request["destination"] == brief["destination"]
+    assert request["travelers"] == brief["travelers"]
+    assert request["preferences"] == brief["preferences"]
+    assert sorted(request["capabilities"]) == brief["capabilities"]
+    assert request["dates_flexible"] == brief["dates_flexible"]
+    for field in ("start_date", "end_date", "travel_month"):
+        value = period_update.get(field)
+        assert request.get(field) == (value.isoformat() if isinstance(value, date) else value)
+    assert request.get("budget_amount") == amount
+    assert request.get("budget_currency") == currency
+    assert request.get("budget_scope") == scope

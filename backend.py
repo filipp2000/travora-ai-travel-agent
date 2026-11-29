@@ -16,12 +16,13 @@ from psycopg_pool import ConnectionPool
 from pydantic_models.api_request import SessionAction
 from pydantic_models.api_response import ResponseType, SessionStatus
 from pydantic_models.travel_request import (
+    BudgetScope,
     RequestCheck,
     RequestIntent,
     TravelCapability,
     TravelRequest,
 )
-from pydantic_models.trip_context import BudgetScope, TripContext
+from pydantic_models.trip_context import TripContext
 from pydantic_models.trip_readiness import (
     ReadinessIssue,
     TripReadiness,
@@ -363,6 +364,8 @@ checkpoint_serializer = JsonPlusSerializer(
         TravelRequest,
         RequestCheck,
         BudgetScope,
+        # Older checkpoints may refer to the original module path.
+        ("pydantic_models.trip_context", "BudgetScope"),
         TripContext,
         ReadinessIssue,
         TripReadiness,

@@ -11,8 +11,8 @@
 | Working tree at audit | Only an unstaged `.gitignore` entry for the temporary `TRAVORA_PRODUCTION_HANDOVER.md`. The handover was ignored and untracked. No staged or uncommitted application changes. The consolidation adds the three permanent documentation files only. |
 | Last roadmap item with reported functional acceptance | **1E**, committed in `3f6b080`, `83a49a2` and `b2f93f1`. The developer reported integration and real LangSmith smoke success. The current audit verified source and offline paths, including the remaining technical-clarification reapproval gap. |
 | Conversational UI baseline | **1F.1**, chat-first UI at `ddc43e0` (26 November 2026). At that baseline, scope replies rendered as travel results. Full UI acceptance is open. |
-| Current actionable roadmap item | **1F.1a**, Conversational Response Handling, a corrective sub-increment of **1F.1** within milestone **1F**. Checkpoints 1–3 are committed in `eb529df`. The developer confirmed the greeting behavior in the browser and authorized publication to the feature branch. Broader development verification remains open. See the [implementation tasks and regression matrix](#c7). |
-| Current verification | 112 offline Pytest cases, six Node UI regressions and two previous-source resume scenarios in memory. The developer reported that the mixed London request reached clarification and that the standalone greeting rendered correctly after a hard refresh. See [checkpoint evidence and limitations](#c7). |
+| Current actionable roadmap item | **1F.2**, Reliability & E2E Testing. The developer approved checkpoints 1 and 2. Checkpoint 3, provider reliability and synthesis evidence, is next. [Checkpoint 2 evidence](#c7-1f-2-checkpoint-2) · [1F.1b closeout](#c7-1f-1b-closeout) |
+| Current verification | 117 offline Pytest cases, ten Node UI regressions and previous-source brief and technical clarification resume probes with `InMemorySaver`. 1F.1b separately verified layout, composer behavior and PDF export in a local browser. |
 
 Checkpoints 1–3 distinguish lifecycle completion from response content, preserve the current question or reviewed brief on unrelated input, and add standalone greeting intent. Explicit `BUILD` remains the only approval action. Review the current source for each affected path before editing. The agreed order after 1F.1a is 1F.1b UI refinement, 1F.2 reliability/E2E, then 1F.3 release readiness. The production boundary and broader roadmap remain unchanged. [Graph and approval paths](ARCHITECTURE.md#b4) · [Roadmap](#c3)
 
@@ -172,12 +172,12 @@ The latest agreed sequence is Release 1 conversational planning, followed by Rel
 | 1C | Release 1 / formal level unconfirmed | Deterministic readiness and targeted clarification | Complete. Prerequisite to multi-turn graph |
 | 1D.1 | Increment / inferred 1D grouping | Interrupt/resume with accumulated context | Complete. Prerequisite to explicit lifecycle |
 | 1D.2 | Increment / inferred 1D grouping | Explicit START/REPLY/CANCEL, safe errors, tests | Complete. Prerequisite to phase-specific approval |
-| 1E | Release 1 / formal level unconfirmed | Editable trip brief and explicit BUILD approval before research | Committed and source verified. Historical smoke reported. Reapproval gap remains in 1F.2. |
+| 1E | Release 1 / formal level unconfirmed | Editable trip brief and explicit BUILD approval before research | Committed and source verified. Historical smoke reported. The subsequent technical-clarification reapproval fix is verified offline in 1F.2 checkpoint 1. |
 | 1F | Milestone / Release 1 | Conversational UI, reliability and release readiness through 1F.1–1F.3 | In progress. UI acceptance and release gates remain open. |
 | 1F.1 | Increment / 1F | Conversational UI | Committed in `ddc43e0`. Partial historical smoke. Open acceptance depends on the corrective increments. |
 | **1F.1a** | **Corrective sub-increment / 1F.1** | **Conversational Response Handling** | **Implemented and verified offline. Developer confirmed greeting rendering in the browser and authorized publication to the feature branch. Broader development smoke remains open.** |
-| 1F.1b | Sub-increment / 1F.1 (inferred) | UI/UX refinement | Planned after semantics fixed. Exact styling decisions not yet agreed |
-| 1F.2 | Increment / 1F | Reliability & E2E testing | Planned: regression, API/graph/browser correctness, provider/date/context, approval revalidation, security/concurrency |
+| 1F.1b | Sub-increment / 1F.1 (inferred) | UI/UX refinement | Checkpoint 1 approved. The developer confirmed the composer refinement after checkpoint 2. Closeout verification completed with local browser fixtures for PDF export. [Checkpoint verification](#c7-1f-1b) · [Closeout evidence](#c7-1f-1b-closeout) |
+| 1F.2 | Increment / 1F | Reliability & E2E testing | In progress. The developer approved approval revalidation and context propagation after offline verification. Provider reliability, security/concurrency and E2E work continue in later checkpoints. |
 | 1F.3 | Increment / 1F | Release readiness | Planned: docs, production checkpoint compatibility, regression/release gate, PR/merge/deploy when authorized |
 | Release 2 | Release | Post-generation draft approval/revision and follow-up | Future. Current completed plan is terminal in UI. Exact feature scope and approval workflow not finalized. |
 | Release 3 | Release | Grounded, structured travel outputs, pricing/provider reliability | Future. Immediate dangerous date/provider claims need handling in 1F.2 before release, not postponed wholesale to Release 3. |
@@ -264,18 +264,18 @@ Ordering below groups the issues by the current roadmap, not a new prioritizatio
 | Initial Hi rendered as successful plan | S6 screenshot and offline API/JS probes with a mocked nontravel classification. Scope text in result panel, false plan-ready bubble, Copy/PDF enabled, composer disabled | Typed response, greeting reply and fresh START verified offline. The developer confirmed correct greeting rendering after a hard refresh. Broader browser and provider checks remain open. |
 | Nontravel during pending question/brief | Offline application graph reproduced repeated details question and preserved domain context. A nontravel EDIT generated a confirmation brief with empty effective capabilities. The following BUILD ended in scope without research | Fixed in checkpoint 2 with application-graph/API regressions. Pending context, question or brief, and accepted synthesis input are preserved. |
 | Stale UI after terminal conversation | `completed` disables composer. Thread mismatch check rejects fresh ID unless active thread cleared | Resolve with response semantics. Exact state transition not yet designed |
-| UI scroll/layout polish | Native white scrollbar and differing panel heights visible, large whitespace. Synthetic welcome disappears | 1F.1b discussion. No finalized visual specification |
-| Inaccurate trip dates | S7 page 1 shows 25 Nov 2026 flights and 1 Dec 2026 return, while the S6 approved start is 1 Feb 2027. Source and offline probe confirm that dates are lost at the execution adapter and the active flight query is route-only | 1F.2 date propagation and provider semantics. Describe flight status within the actual provider data scope |
+| UI scroll/layout polish | Native white scrollbar and differing panel heights visible, large whitespace. Synthetic welcome disappears | Checkpoint 1 uses content-driven panel heights, a bounded transcript, dark scrollbars and a compact empty state. Developer approved the checkpoint. |
+| Inaccurate trip dates | S7 page 1 shows 25 Nov 2026 flights and 1 Dec 2026 return, while the S6 approved start is 1 Feb 2027. The audit confirmed lost dates at the execution adapter and a route-only flight query. | 1F.2 checkpoint 2 restores timing in the execution and synthesis inputs. The flight query remains route-only. Provider semantics and generated date correctness still require verification. |
 | Duration/nights | S7 pages 2–4 state 7 nights but Day 7 departure. Ambiguity between days and nights | Explicit semantics and deterministic checks, no invented stay length. Unresolved |
 | Flights not real fares/availability | S2 AviationStack status endpoint accepts route only, S7 suggests selecting/booking current flights | Label limitations, no unsupported future availability/price, provider redesign later |
-| Budget scope/currency | Current and S2 hotel query assume per night. The audit sent an approved EUR 4000 total through the active path and observed `4000.0 EUR per night` in the mocked Tavily call. S7 reports `€400 USD (≈ €370)` and estimates | Preserve total/per-night scope and currency through execution and synthesis. Specific historical PDF attribution remains open |
+| Budget scope/currency | The audit sent an approved EUR 4000 total through the then-active path and observed `4000.0 EUR per night` in the mocked Tavily call. S7 reports `€400 USD (≈ €370)` and estimates. | 1F.2 checkpoint 2 preserves total and nightly scope and currency in the hotel query and synthesis input. Specific historical PDF attribution and live output quality remain open. |
 | Estimated arithmetic | Earlier $514 vs $504 sum, user said $10 discrepancy nonblocker | Defer structured cost arithmetic. Semantic accuracy higher priority |
 | Unspecified preferences | S6 brief preferences not specified, S7 museums/local cuisine preferences phrased as if provided | Investigate grounding/context inputs. Cause not proven |
 | Country-to-city assumptions | France resolves CDG, Japan NRT, Italy FCO by policy | Clarify city/airport if material. No silent assumption. Readiness vs location validation review |
-| Approval invalidation | Offline probe confirmed that legacy `clarify_request` after BUILD updates both models and routes directly through check to research without a new brief | Route through context/confirmation when material requirements change. 1F.2 |
+| Approval invalidation | Offline probe confirmed that legacy `clarify_request` after BUILD updated both models and routed directly through check to research without a new brief | 1F.2 checkpoint 1 now requires renewed readiness and brief approval after a valid correction. Verified offline. Stale or concurrent BUILD requests remain separate. |
 | Raw vs effective capabilities | Current 1C readiness checks raw context capability set. A destination-only itinerary can satisfy its readiness without origin. Execution policy expands when both endpoints exist | Verify product intent and effective readiness, avoid overbroad policy changes |
 | Incomplete update semantics | None means preserve, no clearing/removing capability. Conflicting date modes/end dates | Explicit semantics later. Do not solve incidentally in greeting fix |
-| Research context | The current `to_travel_request()` drops dates, month, flexibility and budget scope. Synthesis uses the adapted request with the latest `user_query`, which is not updated by technical airport clarification | Ensure approved context reaches each relevant provider and synthesis in reliability work |
+| Research context | The original `to_travel_request()` dropped exact dates, month, flexibility and budget scope. A technical airport correction also left the synthesis input text stale. | 1F.2 checkpoint 2 verifies the structured facts after edits and location corrections. Hotel and activity searches receive timing and other relevant context. Provider-specific evidence limitations remain open. |
 | Provider failures | Text strings for errors/no data, raw exception leak possibility, no retries/caching | Typed failure/evidence handling as needed, redaction and bounded I/O. Unresolved |
 | Async blocking | Sync graph/provider call in async FastAPI endpoint | Threadpool or proper async architecture before scale. Unresolved |
 | Session race | read/check/invoke/update not atomic. Multi-tab or concurrent requests | Per-thread concurrency/idempotency design and tests. Not solved by JS |
@@ -285,7 +285,7 @@ Ordering below groups the issues by the current roadmap, not a new prioritizatio
 | Checkpoint compatibility | Changed graph/schema, old pending production checkpoints | Explicit release migration/recovery plan. Do not blindly resume old states or delete data |
 | Checkpoint retention | Logical cancellation/completion retain rows | Retention/cleanup policy not yet defined. No ad hoc SQL deletion |
 | Rendering dependency | Historical rendering inserted raw Marked HTML. Current 1F.1 loads DOMPurify 3.5.0 and uses a plain-text fallback. Marked is unpinned | Browser XSS regression, verify scripts/pins and links, CSP/dependency review later |
-| PDF rendering | S7 page 1→2 and 2→3 rows split. Day 6 page 4 overlapping label, earlier large blank areas | Visual export validation and layout cleanup, not primary semantic fix |
+| PDF rendering | S7 page 1→2 and 2→3 rows split. Day 6 page 4 overlapping label, earlier large blank areas. Reproduced split table and text content with a local fixture. | Export pagination corrected and visually verified on two fixtures. Rows taller than a page, wider table shapes and other browsers remain unverified. [Closeout evidence](#c7-1f-1b-closeout) |
 | Duplicate/outdated code/tests/docs | `validation/` was removed and still appears in README. The obsolete route helper, legacy flight parsing, empty `itinerary` field and unused local `app.TravelRequest` remain | Inspect live checkout, remove only after proving unused, preserve coverage. Cleanup after stable features |
 | Observability and evaluation | LangSmith and tests only. No full metrics/CI/production eval pipeline | Incremental expansion. No benchmark claims |
 
@@ -371,6 +371,58 @@ Use the [current architecture](ARCHITECTURE.md#b4) to discuss the following with
 
 Deterministic tests should assert response semantics and phase, no provider/synthesis invocation, context unchanged for nontravel and explicit BUILD behavior. Real extraction eval tests greeting classifications and mixed input. don't require LLM-as-a-judge for transition invariants. Test UI state including new thread following greeting and refresh, not only backend enums.
 
+<a id="c7-1f-1b"></a>
+
+### 1F.1b checkpoint 1 — Layout, density and scrolling
+
+The desktop panels align at the top and size independently. The transcript grows with its contents up to a viewport-based limit and scrolls inside the chat panel. A long result can extend the page independently. Narrow layouts put chat first, and the short-viewport styles reserve space for the composer. The decorative tagline is hidden at narrow widths. The empty trip panel contains one line of guidance.
+
+**Review evidence (28 November 2026).** Captured baseline screenshots of empty, clarification, brief and result in the Codex in-app browser. After implementation, 11 browser scenarios at frame viewport sizes from 320 × 560 to 1050 × 690 checked horizontal fit, panel order, Send visibility, long transcript scrolling and independent result height. The browser ran the checkout's template, CSS and JavaScript with seeded UI state and offline fixture text, including a long result through the plain-text fallback. The full offline Pytest command above passed 112 cases with the existing Starlette warning. `node --check static/script.js` and `node --test tests/test_response_ui.cjs` passed with six UI regressions. Live planning and PDF output were outside this check. Developer review gates checkpoint 2.
+
+### 1F.1b checkpoint 2 — Action hierarchy and keyboard focus
+
+The developer approved checkpoint 1. Checkpoint 2 groups the brief and result headings, emphasizes Build Plan as the brief action, and gives generated-result controls a secondary style with a distinct Download PDF accent. The two action groups wrap in DOM order and their buttons have a 44 px minimum height. Keyboard focus is visible on buttons and the composer. The UI continues to derive action availability from the response contract.
+
+**Review evidence (28 November 2026).** A local HTTP fixture served the checkout UI and mocked travel responses. Browser verification covered chat-only `Hi`, clarification, brief, Edit details focusing the composer, edited duration, refresh restoring the brief, explicit Build Plan, result-only export controls and New Trip reset. Tab focus was verified on Build Plan and Download PDF. At 320 px, the two controls in each group could stack. The result controls also fit side by side at 390 and 1050 px. The direct-page browser run reported no console errors. The full offline Pytest command above passed 112 cases with the existing Starlette warning, and `node --check static/script.js` and all six Node UI regressions passed. Verification covered export control visibility and focus. PDF generation and pagination remain a separate review item.
+
+### 1F.1b composer follow-up — Compact expanding input
+
+The developer approved a compact composer with a 44 px icon-only send button in the existing purple gradient, accessible name, and the existing loading indicator. The textarea starts with one visible row. It measures wrapped text on input and viewport resize, then scrolls internally once it reaches the CSS cap of six lines, or four in a short viewport. A viewport-based limit also applies. The button sits beside the input at its lower edge. Clearing the draft, successful send and New Trip restore the one-row size. Pointer focus uses the rounded form border, and keyboard focus remains visible on buttons. Enter adds a line and Ctrl/Cmd+Enter submits.
+
+**Review evidence (29 November 2026).** The actual checkout UI ran against a local HTTP fixture. Desktop and 390 × 560 and 320 × 490 frame checks covered compact and multiline input, long wrapped text, internal scrolling and the caret at the end, icon visibility, focus styling, and return to the compact state. Button submission and desktop Ctrl+Enter were confirmed. The full offline Pytest command above passed 112 cases with the existing Starlette warning. `node --check static/script.js` passed and `node --test tests/test_response_ui.cjs` passed eight regressions, including autosizing and successful send reset. PDF output and live providers were outside this checkpoint.
+
+<a id="c7-1f-1b-closeout"></a>
+
+### 1F.1b closeout — PDF export verification
+
+The PDF renderer applies page-break avoidance to ordinary table rows, table headers, headings, paragraphs and list items. The html2pdf export clone uses block table groups and grid rows to accommodate page-break spacers. Compact cell styles reduce wrapping in the A4 export and let a table continue on the following page. The on-screen result retains its native table layout.
+
+**Review evidence (29 November 2026).** The Codex in-app browser ran the checkout UI against a local HTTP fixture with a two-day itinerary and a six-day itinerary containing six tables of seven data rows each. Using Download PDF, the short sample rendered in one A4 page. The long sample reproduced a split table header and cropped row text in five pages before the change. Afterward it rendered in four A4 pages. Inspection of the Poppler renders found no clipped text, split rows or overlapping headings at the page boundaries of the final samples. The browser also verified Copy/PDF visibility for a generated result and their absence after New Trip and a standalone `Hi`. A subsequent London trip request used the same chat and entered clarification.
+
+The full offline Pytest command in [C4](#c4) passed 112 cases with the existing Starlette warning. `node --check static/script.js` passed and `node --test tests/test_response_ui.cjs` passed nine regressions. The new test covers PDF source selection, result gating and table pagination options. Browser evidence uses mocked travel responses. Live provider behavior, other browsers and table shapes beyond the fixtures remain unverified.
+
+<a id="c7-1f-2-checkpoint-1"></a>
+
+### 1F.2 checkpoint 1 — Reapproval after technical location correction
+
+**Review evidence (29 November 2026).** Two new ASGI cases reproduced a flight lookup on a technical clarification reply before the fix. After the fix, they verify that an unresolved answer keeps the clarification open, a resolved origin returns to readiness and an updated brief, wrong-phase requests return HTTP 409, and research and synthesis run only after a fresh BUILD. The cancellation case verifies that neither runs when the corrected brief is cancelled. The graph uses real routing and IATA resolution with mocked extraction, providers and synthesis.
+
+A separate offline probe generated a pending destination clarification with the previous graph from `e74f48e` and resumed it through the current API and graph with a shared `InMemorySaver`. It returned an updated brief on the same thread and deferred research until BUILD. The current frontend contract was exercised in a Node DOM/storage stub using a refresh between the clarification and corrected brief. Live PostgreSQL resume, a browser run of this flow and live provider behavior remain unverified.
+
+The targeted ASGI, workflow and lifecycle suite passed 46 cases. The full offline command in [C4](#c4) passed 114 cases with the existing Starlette warning. `node --check static/script.js` passed, and `node --test tests/test_response_ui.cjs` passed ten UI regressions. Developer review gates checkpoint 2, which covers propagation of approved context to execution and synthesis.
+
+<a id="c7-1f-2-checkpoint-2"></a>
+
+### 1F.2 checkpoint 2 — Approved context through execution
+
+The developer approved checkpoint 1. The execution adapter now preserves exact dates, month or flexibility and budget scope alongside existing trip facts. BUILD reconstructs the execution request from the reviewed trip context while retaining the effective capabilities shown in the brief. A resolved technical location correction also refreshes the latest accepted trip input for synthesis. Hotel and activity queries share the brief's travel-period formatting. A total-trip budget guides budget-friendly hotel research without deriving a nightly amount. The AviationStack request remains route-only.
+
+**Review evidence (29 November 2026).** Three ASGI regressions reproduced missing timing in the web research inputs before the change. Afterward the real application graph, with mocked extraction, providers and synthesis, preserved exact dates and a total budget, month and a nightly budget, and flexible dates without a budget. The tests compare the edited brief, provider calls and structured synthesis input, including corrected destination, travelers, preferences and approved capabilities. The technical clarification regression verifies that a corrected origin, month and total budget appear in the synthesis input after renewed approval.
+
+An offline probe generated and serialized a pending brief and a pending technical clarification with the graph and schemas at `e74f48e`. Both resumed on the current graph with `InMemorySaver`, retaining the approved dates, budget scope and effective capabilities. The probe also verified decoding the previous budget enum. PostgreSQL resume and live provider output remain unverified.
+
+The targeted suite passed 40 Pytest cases. The full offline command in [C4](#c4) passed 117 cases with the existing Starlette warning. `node --check static/script.js` and all ten Node UI regressions passed. The developer reviewed and approved this checkpoint. Checkpoint 3 covers provider reliability and how synthesis presents provider evidence.
+
 <a id="c8"></a>
 
 ## C8. Provenance, gaps and recovery checklist
@@ -395,8 +447,8 @@ Deterministic tests should assert response semantics and phase, no provider/synt
 
 - The old `validation/` tree and implicit session contract are superseded. The README still carries old references and topology. Current imports, module responsibilities and locked dependencies are recorded in [Architecture](ARCHITECTURE.md#b3).
 - Both current context models accept `YYYY-MM` and yearless `MM`. The readiness service asks for the year when a travel period is required. The S2 regex is historical.
-- The current brief retains dates and scope and the adapter drops them. The current provider/synthesis inputs were confirmed offline. The exact attribution of historical PDF symptoms to a particular step remains unverified.
-- `clarify_request_node` currently updates both models and rechecks execution. The confirmed reapproval gap is the direct route from technical correction to research after BUILD.
+- The audit confirmed that the brief retained dates and scope while the adapter dropped them. 1F.2 checkpoint 2 verified context propagation offline. The exact attribution of historical PDF symptoms to a particular step remains unverified.
+- The audit confirmed a direct route from technical correction to research after BUILD. The current route revalidates the corrected request and goes through readiness and a renewed brief. [Checkpoint evidence](#c7-1f-2-checkpoint-1)
 - The test cleanup plan considered consolidating API/input tests. Both are tracked with distinct cases, and `tests/test_request_rules.py` is present. The audit identifies the negative guardrail assertions that should isolate the expected validation error.
 - At the audit, `.gitignore` excluded the local handover from Git while `.dockerignore` did not exclude it from the Docker build context. The Dockerfile's `COPY . .` would include it if building from that checkout with the temporary file present. This is a local build-context observation. Consolidation leaves both ignore files and the handover intact.
 - The old `route_after_research` helper is unreferenced by graph wiring, the `itinerary` response field is legacy and `app.TravelRequest` is unused by the endpoint. Keep cleanup in its planned scope.

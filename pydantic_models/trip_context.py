@@ -1,18 +1,12 @@
 from datetime import date
-from enum import StrEnum
-
 from pydantic import BaseModel, Field, field_validator
 
-from pydantic_models.travel_request import RequestIntent, TravelCapability
-
-# Accept both YYYY-MM and MM.
-# Examples: "2026-12" or "12" when the year is unspecified.
-TRAVEL_MONTH_PATTERN = r"^(?:\d{4}-(?:0[1-9]|1[0-2])|(?:0[1-9]|1[0-2]))$"
-
-
-class BudgetScope(StrEnum):
-    TOTAL_TRIP = "total_trip"
-    PER_NIGHT = "per_night"
+from pydantic_models.travel_request import (
+    TRAVEL_MONTH_PATTERN,
+    BudgetScope as BudgetScope,
+    RequestIntent,
+    TravelCapability,
+)
 
 
 class TripContext(BaseModel):

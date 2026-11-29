@@ -1,6 +1,7 @@
 
 from pydantic_models.travel_request import TravelRequest
 from pydantic_models.trip_context import TripContext
+from services.trip_context_service import format_travel_period
 
 
 def build_trip_brief(
@@ -12,26 +13,6 @@ def build_trip_brief(
 
     No LLM calls, database queries or external APIs.
     """
-
-    # Dates remain exactly as provided by the user.
-    # We do not invent a departure date from a travel month.
-    if context.start_date and context.end_date:
-        travel_period = (
-            f"{context.start_date.isoformat()} "
-            f"to {context.end_date.isoformat()}"
-        )
-
-    elif context.start_date:
-        travel_period = context.start_date.isoformat()
-
-    elif context.travel_month:
-        travel_period = context.travel_month
-
-    elif context.dates_flexible:
-        travel_period = "Flexible dates"
-
-    else:
-        travel_period = None
 
     # Budget amount, currency and scope stay together.
     # Never reinterpret a total-trip budget as per-night.
@@ -52,7 +33,7 @@ def build_trip_brief(
         "origin": context.origin,
         "destination": context.destination,
         "duration_days": context.duration_days,
-        "travel_period": travel_period,
+        "travel_period": format_travel_period(context),
         "dates_flexible": context.dates_flexible,
         "travelers": context.travelers,
         "budget": budget,
