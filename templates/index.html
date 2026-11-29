@@ -68,29 +68,25 @@
                 ></div>
 
                 <!-- Chat message composer -->
-                <form id="chatForm" class="prompt-wrapper">
+                <form id="chatForm">
 
                     <textarea
                         id="userInput"
                         aria-label="Travel request"
-                        placeholder="Where would you like to travel?"
+                        placeholder="Where to?"
                         maxlength="2000"
-                        rows="3"
+                        rows="1"
                     ></textarea>
 
-                    <div class="prompt-footer">
-                        <span class="shortcut-hint">
-                            Ctrl + Enter to send
-                        </span>
-
-                        <button id="sendBtn" type="submit">
-                            <span id="btnText">Send →</span>
-                            <span
-                                id="btnLoader"
-                                class="loader hidden"
-                            ></span>
-                        </button>
-                    </div>
+                    <button id="sendBtn" type="submit" aria-label="Send message">
+                        <svg id="btnText" width="20" height="20" viewBox="0 0 24 24"
+                            fill="none" stroke="currentColor" stroke-width="2"
+                            stroke-linecap="round" stroke-linejoin="round"
+                            aria-hidden="true" focusable="false">
+                            <path d="M12 19V5m-6 6 6-6 6 6"/>
+                        </svg>
+                        <span id="btnLoader" class="loader hidden" aria-hidden="true"></span>
+                    </button>
 
                 </form>
 
@@ -106,22 +102,16 @@
 
                 <!-- Empty state before confirmation. -->
                 <div id="tripEmptyState" class="trip-empty-state">
-                    <div class="empty-state-icon">◎</div>
-
-                    <h3>Let's plan your next adventure</h3>
-
-                    <p>
-                        Tell me where you want to go.
-                        Your trip details will appear here
-                        once we have enough information.
-                    </p>
+                    <p>Your trip brief will appear here when the details are ready.</p>
                 </div>
 
                 <!-- Structured trip brief -->
                 <section id="tripBriefSection" class="hidden">
 
-                    <p class="section-label">TRIP BRIEF</p>
-                    <h3 id="briefDestination"></h3>
+                    <header class="trip-stage-header">
+                        <p class="section-label">TRIP BRIEF</p>
+                        <h3 id="briefDestination"></h3>
+                    </header>
 
                     <!-- Generated from the structured API response. -->
                     <dl id="briefDetails" class="brief-details"></dl>
@@ -141,7 +131,7 @@
                 <!-- Final generated travel result -->
                 <section id="resultSection" class="hidden">
 
-                    <div class="result-header">
+                    <header class="result-header trip-stage-header">
                         <div>
                             <p class="section-label">TRAVEL RESULT</p>
                             <h3>Your personalized plan</h3>
@@ -164,7 +154,7 @@
                                 Download PDF
                             </button>
                         </div>
-                    </div>
+                    </header>
 
                     <div id="pdfContent" class="pdf-content">
                         <h1 class="pdf-title">

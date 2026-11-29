@@ -375,16 +375,15 @@ function renderControls() {
 
     } else if (awaitingConfirmation) {
         status.textContent = "Awaiting your confirmation";
-        input.placeholder =
-            "Tell me what you would like to change...";
+        input.placeholder = "What should change?";
 
     } else if (hasResult) {
         status.textContent = "Travel request completed";
-        input.placeholder = "Start a new trip to continue.";
+        input.placeholder = "Start a new trip.";
 
     } else {
         status.textContent = "Ready to plan";
-        input.placeholder = "Where would you like to travel?";
+        input.placeholder = "Where to next?";
     }
 }
 
@@ -546,6 +545,25 @@ async function submitTravelAction(payload, userMessage) {
 }
 
 
+function resizeComposer(event) {
+    const input = document.getElementById("userInput");
+    const previousScrollTop = input.scrollTop;
+
+    // Measure the wrapped content starting from the native one-row height.
+    input.style.blockSize = "";
+    if (!input.value) {
+        return;
+    }
+
+    const contentHeight = input.scrollHeight;
+    input.style.blockSize = `${contentHeight}px`;
+
+    // Keep the end of a growing draft visible without jumping during mid-draft edits.
+    const editingAtEnd = event?.type === "input" && input.selectionEnd === input.value.length;
+    input.scrollTop = editingAtEnd ? contentHeight : previousScrollTop;
+}
+
+
 async function sendMessage() {
     if (
         isLoading ||
@@ -585,6 +603,7 @@ async function sendMessage() {
 
     if (success) {
         input.value = "";
+        resizeComposer();
 
         if (!hasTravelResult()) {
             input.focus();
@@ -633,12 +652,7 @@ function editTripBrief() {
     }
 
     // The next message will be submitted as EDIT.
-    const input = document.getElementById("userInput");
-
-    input.placeholder =
-        "What would you like to change?";
-
-    input.focus();
+    document.getElementById("userInput").focus();
 }
 
 
@@ -674,6 +688,7 @@ async function newTrip() {
         state = createEmptyState();
 
         document.getElementById("userInput").value = "";
+        resizeComposer();
 
         saveState();
         render();
@@ -761,10 +776,10 @@ async function downloadPDF() {
                 orientation: "portrait"
             },
 
-            // Avoid the previous aggressive avoid-all
-            // pagination mode.
+            // Allow multi-page tables while keeping ordinary rows and text blocks intact.
             pagebreak: {
-                mode: ["css", "legacy"]
+                mode: ["css", "legacy"],
+                avoid: ["thead", "tr", "h1", "h2", "h3", "h4", "p", "li"]
             }
         };
 
@@ -789,6 +804,11 @@ document.getElementById("chatForm")
         sendMessage();
     });
 
+
+document.getElementById("userInput")
+    .addEventListener("input", resizeComposer);
+
+window.addEventListener("resize", resizeComposer);
 
 document.getElementById("userInput")
     .addEventListener("keydown", (event) => {
@@ -828,6 +848,7 @@ document.getElementById("downloadBtn")
 
 // Restore the existing conversation after a page refresh.
 render();
+resizeComposer();
 
 if (state.blocked) {
     showError(

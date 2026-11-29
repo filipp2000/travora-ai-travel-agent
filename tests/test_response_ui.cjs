@@ -9,9 +9,10 @@ const storageKey = "travora_conversation_v1";
 const firstThread = "trip_" + "a".repeat(32);
 const nextThread = "trip_" + "b".repeat(32);
 
-function createBrowser(storage = new Map()) {
+function createBrowser(storage = new Map(), globals = {}) {
     function createElement() {
         const classes = new Set();
+        const listeners = new Map();
         return {
             disabled: false,
             style: {},
@@ -25,7 +26,8 @@ function createBrowser(storage = new Map()) {
             replaceChildren() {},
             append() {},
             appendChild() {},
-            addEventListener() {},
+            addEventListener: (event, listener) => listeners.set(event, listener),
+            dispatch: (event) => listeners.get(event)({ type: event }),
             scrollIntoView() {},
             focus() {}
         };
@@ -41,7 +43,9 @@ function createBrowser(storage = new Map()) {
 
     const requests = [];
     const responses = [];
+    const window = createElement();
     const context = vm.createContext({
+        window,
         document: { getElementById: element, createElement },
         sessionStorage: {
             getItem: (key) => storage.get(key),
@@ -53,13 +57,15 @@ function createBrowser(storage = new Map()) {
             const response = responses.shift();
             assert.ok(response, "Unexpected request");
             return response;
-        }
+        },
+        ...globals
     });
     vm.runInContext(script, context);
 
     return {
         element,
         requests,
+        window,
         run: (expression) => vm.runInContext(expression, context),
         respond(body) {
             responses.push({ ok: true, json: async () => ({ success: true, ...body }) });
@@ -67,6 +73,50 @@ function createBrowser(storage = new Map()) {
         snapshot: () => JSON.parse(storage.get(storageKey))
     };
 }
+
+test("composer measures wrapped text again on input and viewport resize", () => {
+    const browser = createBrowser();
+    const input = browser.element("userInput");
+    input.value = "A long travel request";
+    input.selectionEnd = input.value.length;
+    input.scrollHeight = 120;
+    input.dispatch("input");
+    assert.equal(input.style.blockSize, "120px");
+    assert.equal(input.scrollTop, 120);
+
+    input.scrollTop = 24;
+    input.scrollHeight = 168;
+    browser.window.dispatch("resize");
+    assert.equal(input.style.blockSize, "168px");
+    assert.equal(input.scrollTop, 24);
+
+    input.selectionEnd = 4;
+    input.dispatch("input");
+    assert.equal(input.scrollTop, 24);
+
+    input.value = "";
+    input.dispatch("input");
+    assert.equal(input.style.blockSize, "");
+});
+
+test("successful send restores the compact composer", async () => {
+    const browser = createBrowser();
+    const input = browser.element("userInput");
+    input.value = "Plan a trip to London.\nI can travel in May.";
+    input.scrollHeight = 92;
+    input.dispatch("input");
+    assert.equal(input.style.blockSize, "92px");
+
+    browser.respond({
+        status: "requires_input", response_type: "clarification", thread_id: firstThread,
+        answer: "How many travellers?"
+    });
+    await browser.run("sendMessage()");
+
+    assert.equal(input.value, "");
+    assert.equal(input.style.blockSize, "");
+    assert.equal(input.disabled, false);
+});
 
 for (const { label, message, answer, travelMessage } of [
     {
@@ -196,4 +246,44 @@ test("legacy completed snapshots keep chat history with export disabled", () => 
     assert.equal(browser.element("resultSection").classList.contains("hidden"), true);
     assert.equal(browser.element("copyBtn").disabled, true);
     assert.equal(browser.element("downloadBtn").disabled, true);
+});
+
+test("PDF export uses only the travel result and lets tables span pages", async () => {
+    const exports = [];
+    const globals = {
+        html2pdf() {
+            const exportRequest = {};
+            return {
+                set(options) {
+                    exportRequest.pagebreak = options.pagebreak;
+                    return this;
+                },
+                from(element) {
+                    exportRequest.source = element;
+                    return this;
+                },
+                async save() {
+                    exports.push(exportRequest);
+                }
+            };
+        }
+    };
+    const chat = createBrowser(new Map(), globals);
+    await chat.run("downloadPDF()");
+    assert.equal(exports.length, 0);
+
+    const storage = new Map([[storageKey, JSON.stringify({
+        status: "completed", responseType: "travel_result",
+        threadId: firstThread, messages: [], answer: "Three days in Rome"
+    })]]);
+    const browser = createBrowser(storage, globals);
+    await browser.run("downloadPDF()");
+
+    assert.equal(exports.length, 1);
+    assert.equal(exports[0].source, browser.element("pdfContent"));
+    const { avoid, mode } = exports[0].pagebreak;
+    assert.ok(avoid.includes("thead"));
+    assert.ok(avoid.includes("tr"));
+    assert.ok(!avoid.includes("table"));
+    assert.ok(!mode.includes("avoid-all"));
 });
