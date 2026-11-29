@@ -276,6 +276,95 @@ def test_greeting_is_chat_only_and_mixed_travel_uses_a_fresh_thread(
     search.assert_not_called()
 
 
+@pytest.mark.parametrize("final_action", ["build", "cancel"], ids=["reapprove", "cancel"])
+def test_technical_location_correction_requires_fresh_approval(
+    offline_app, monkeypatch, final_action,
+):
+    client, backend, graph = offline_app
+    nodes = importlib.import_module("workflow.nodes")
+    reassess = Mock(wraps=nodes.assess_trip_readiness)
+    extract = Mock(return_value=TripTurn(
+        intent=RequestIntent.TRAVEL,
+        update=TripContextUpdate(
+            capabilities={TravelCapability.FLIGHTS},
+            origin="Unknown departure",
+            destination="Rome",
+            dates_flexible=True,
+            travelers=2,
+        ),
+    ))
+    flights = Mock(return_value="Route information.")
+    search = Mock(side_effect=AssertionError("Web research was not requested."))
+    synthesize = Mock(return_value=AIMessage(content="Flight information for Rome."))
+    monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract)
+    monkeypatch.setattr(nodes, "assess_trip_readiness", reassess)
+    monkeypatch.setattr("workflow.nodes.search_flights_by_route", flights)
+    monkeypatch.setattr("workflow.nodes.tavily_search", search)
+    monkeypatch.setattr(type(backend.llm), "invoke", synthesize)
+
+    started = client.post(
+        "/api/travel", json={"action": "start", "message": "Find flights to Rome."}
+    )
+    assert started.status_code == 200
+    initial = started.json()
+    assert initial["response_type"] == "trip_brief"
+    assert initial["brief"]["origin"] == "Unknown departure"
+    thread_id = initial["thread_id"]
+
+    def act(action, **fields):
+        return client.post(
+            "/api/travel", json={"action": action, "thread_id": thread_id, **fields}
+        )
+
+    first_build = act("build")
+    assert first_build.status_code == 200
+    assert first_build.json()["response_type"] == "clarification"
+    assert "departing from" in first_build.json()["answer"]
+    assert act("build").status_code == 409
+
+    unresolved = act("reply", message="Still unknown")
+    assert unresolved.status_code == 200
+    assert unresolved.json()["response_type"] == "clarification"
+    assert unresolved.json()["answer"] == first_build.json()["answer"]
+    assert act("build").status_code == 409
+    flights.assert_not_called()
+    synthesize.assert_not_called()
+
+    corrected = act("reply", message="Athens")
+    assert corrected.status_code == 200
+    flights.assert_not_called()
+    search.assert_not_called()
+    synthesize.assert_not_called()
+    updated = corrected.json()
+    assert (updated["status"], updated["response_type"]) == (
+        "requires_confirmation", "trip_brief",
+    )
+    assert updated["thread_id"] == thread_id
+    assert updated["brief"] == {**initial["brief"], "origin": "Athens"}
+    state = graph.get_state({"configurable": {"thread_id": thread_id}}).values
+    assert state["brief_decision"] is None
+    assert state["trip_readiness"].ready
+    assert state["trip_context"].origin == state["parsed_request"].origin == "Athens"
+    assert [call.args[0].origin for call in reassess.call_args_list] == [
+        "Unknown departure", "Athens",
+    ]
+    assert act("reply", message="Yes").status_code == 409
+    extract.assert_called_once()
+
+    finished = act(final_action)
+    assert finished.status_code == 200
+    if final_action == "build":
+        assert finished.json()["response_type"] == "travel_result"
+        flights.assert_called_once_with(departure_iata="ATH", arrival_iata="FCO")
+        synthesize.assert_called_once()
+    else:
+        assert finished.json()["status"] == "cancelled"
+        assert act("build").status_code == 409
+        flights.assert_not_called()
+        synthesize.assert_not_called()
+    search.assert_not_called()
+
+
 def test_invalid_backend_response_keeps_generic_http_error(offline_app, monkeypatch):
     client, _, _ = offline_app
     result = {

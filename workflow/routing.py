@@ -61,6 +61,14 @@ def route_after_research(
     return "final_response_node"
 
 
+def route_after_location_correction(state: TravelState) -> str:
+    """Repeat technical clarification or reassess the corrected trip."""
+    request_check = state["request_check"]
+    if request_check is None:
+        raise ValueError("A location correction must be validated before routing.")
+    return "assess_trip_readiness" if request_check.ready else "clarify_request"
+
+
 def route_after_understanding(
     state: TravelState,
 ) -> str:

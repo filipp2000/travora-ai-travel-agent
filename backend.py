@@ -48,6 +48,7 @@ from workflow.nodes import (
 from workflow.routing import (
     route_after_brief_decision,
     route_after_check,
+    route_after_location_correction,
     route_after_readiness,
     route_after_understanding,
 )
@@ -278,11 +279,11 @@ graph.add_conditional_edges(
 )
 
 
-# After clarification is supplied and validated again,
-# route into the appropriate capability nodes.
-graph.add_edge(
+# Location corrections must pass readiness and renewed brief approval.
+graph.add_conditional_edges(
     "clarify_request",
-    "check_request",
+    route_after_location_correction,
+    ["clarify_request", "assess_trip_readiness"],
 )
 
 

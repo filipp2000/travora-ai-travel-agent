@@ -364,6 +364,9 @@ def clarify_request_node(
     return {
         "parsed_request": updated_request,
         "trip_context": updated_context,
+        "request_check": check_request(updated_request),
+        "brief_decision": None,
+        "repeat_pending_phase": False,
         "messages": [HumanMessage(content=answer_text)],
     }
 

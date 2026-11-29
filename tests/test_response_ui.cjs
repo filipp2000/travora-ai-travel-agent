@@ -189,6 +189,43 @@ test("BUILD displays and enables export for an itinerary-only travel result", as
     assert.equal(browser.element("userInput").disabled, true);
 });
 
+test("a technical clarification hides the old brief and requires a new BUILD", async () => {
+    const storage = new Map([[storageKey, JSON.stringify({
+        status: "requires_confirmation", responseType: "trip_brief",
+        threadId: firstThread, messages: [],
+        brief: { origin: "Unknown departure", destination: "Rome" }
+    })]]);
+    const browser = createBrowser(storage);
+    browser.respond({
+        status: "requires_input", response_type: "clarification", thread_id: firstThread,
+        answer: "What city, country, or airport will you be departing from?"
+    });
+    await browser.run("buildPlan()");
+
+    assert.equal(browser.snapshot().brief, null);
+    assert.equal(browser.element("tripBriefSection").classList.contains("hidden"), true);
+    assert.equal(browser.element("buildPlanBtn").disabled, true);
+    assert.equal(browser.element("userInput").disabled, false);
+
+    const refreshed = createBrowser(storage);
+    refreshed.respond({
+        status: "requires_confirmation", response_type: "trip_brief", thread_id: firstThread,
+        brief: { origin: "Athens", destination: "Rome" },
+        answer: "Please review your trip details."
+    });
+    refreshed.element("userInput").value = "Athens";
+    await refreshed.run("sendMessage()");
+
+    assert.deepEqual(refreshed.requests, [
+        { action: "reply", thread_id: firstThread, message: "Athens" }
+    ]);
+    assert.equal(refreshed.snapshot().brief.origin, "Athens");
+    assert.equal(refreshed.element("buildPlanBtn").disabled, false);
+    assert.equal(refreshed.element("tripBriefSection").classList.contains("hidden"), false);
+    assert.equal(refreshed.element("resultSection").classList.contains("hidden"), true);
+    assert.equal(refreshed.element("downloadBtn").disabled, true);
+});
+
 test("wrong-thread resume keeps the pending session blocked, including after refresh", async () => {
     const storage = new Map([[storageKey, JSON.stringify({
         status: "requires_confirmation", responseType: "trip_brief",
