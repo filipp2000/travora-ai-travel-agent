@@ -34,6 +34,9 @@ class SessionAction(StrEnum):
     EDIT = "edit"
 
 
+BriefRevision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
 # The TravelRequestBody model represents the request body for the API endpoint.
 class TravelRequestBody(BaseModel):
     action: SessionAction
@@ -41,6 +44,7 @@ class TravelRequestBody(BaseModel):
     # Cancel does not need a message, so this field is optional.
     message: TravelMessage | None = None
     thread_id: ThreadId | None = None
+    brief_revision: BriefRevision | None = None
 
     @field_validator("message")
     @classmethod
@@ -92,5 +96,9 @@ class TravelRequestBody(BaseModel):
                 "BUILD and CANCEL require thread_id and must not contain a message."
             )
 
-        # Return the validated model only after all checks.
+        if self.action == SessionAction.BUILD and self.brief_revision is None:
+            raise ValueError("BUILD requires the reviewed brief_revision.")
+        if self.action != SessionAction.BUILD and self.brief_revision is not None:
+            raise ValueError("Only BUILD accepts a brief_revision.")
+
         return self

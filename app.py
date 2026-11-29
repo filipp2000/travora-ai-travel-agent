@@ -77,13 +77,14 @@ async def home(request: Request):
 
 
 @app.post("/api/travel", response_model=TravelResponse)
-async def travel_planner(request_data: TravelRequestBody):
+def travel_planner(request_data: TravelRequestBody):
     try:
         # Request validation is handled by TravelRequestBody.
         result = run_travel_agent(
             user_input=request_data.message,
             thread_id=request_data.thread_id,
             action=request_data.action,
+            brief_revision=request_data.brief_revision,
         )
 
         return TravelResponse.model_validate(result)

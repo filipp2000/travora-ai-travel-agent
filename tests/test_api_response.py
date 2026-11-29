@@ -1,9 +1,12 @@
+import asyncio
 import importlib
 import json
 from datetime import date
+from threading import Event
 from unittest.mock import Mock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -17,6 +20,7 @@ from services.research_outcome import FLIGHT_EVIDENCE_SCOPE
 
 
 THREAD_ID = "trip_" + "a" * 32
+BRIEF_REVISION = "a" * 32
 
 
 @pytest.mark.parametrize(
@@ -124,7 +128,9 @@ def test_travel_api_classifies_scope_interrupts_and_generated_result(
     assert thread_id != scope["thread_id"]
 
     wrong_phase = client.post(
-        "/api/travel", json={"action": "build", "thread_id": thread_id}
+        "/api/travel", json={
+            "action": "build", "thread_id": thread_id, "brief_revision": BRIEF_REVISION,
+        }
     )
     assert wrong_phase.status_code == 409
     assert wrong_phase.json() == {
@@ -158,7 +164,9 @@ def test_travel_api_classifies_scope_interrupts_and_generated_result(
     synthesize.assert_not_called()
 
     result_response = client.post(
-        "/api/travel", json={"action": "build", "thread_id": thread_id}
+        "/api/travel", json={
+            "action": "build", "thread_id": thread_id, "brief_revision": brief["brief_revision"],
+        }
     )
     assert result_response.status_code == 200
     assert result_response.json() == {
@@ -172,6 +180,7 @@ def test_travel_api_classifies_scope_interrupts_and_generated_result(
         "activity_results": "",
         "itinerary": "",
         "brief": None,
+        "brief_revision": None,
     }
     snapshot = graph.get_state({"configurable": {"thread_id": thread_id}})
     assert snapshot.values["terminal_response_type"] is ResponseType.TRAVEL_RESULT
@@ -211,6 +220,7 @@ def test_cancel_returns_message_and_closes_pending_session(offline_app, monkeypa
         "activity_results": "",
         "itinerary": "",
         "brief": None,
+        "brief_revision": None,
     }
     reply = client.post(
         "/api/travel", json={"action": "reply", "thread_id": thread_id, "message": "Rome"}
@@ -318,6 +328,8 @@ def test_technical_location_correction_requires_fresh_approval(
     thread_id = initial["thread_id"]
 
     def act(action, **fields):
+        if action == "build":
+            fields.setdefault("brief_revision", initial["brief_revision"])
         return client.post(
             "/api/travel", json={"action": action, "thread_id": thread_id, **fields}
         )
@@ -357,7 +369,12 @@ def test_technical_location_correction_requires_fresh_approval(
     assert act("reply", message="Yes").status_code == 409
     extract.assert_called_once()
 
-    finished = act(final_action)
+    assert updated["brief_revision"] != initial["brief_revision"]
+    assert act("build").status_code == 409
+    flights.assert_not_called()
+    synthesize.assert_not_called()
+    approval = {"brief_revision": updated["brief_revision"]} if final_action == "build" else {}
+    finished = act(final_action, **approval)
     assert finished.status_code == 200
     if final_action == "build":
         assert finished.json()["response_type"] == "travel_result"
@@ -535,7 +552,9 @@ def test_unchanged_edit_preserves_the_reviewed_request_for_explicit_build(
     flights.assert_not_called()
     search.assert_not_called()
 
-    built = client.post("/api/travel", json={"action": "build", "thread_id": thread_id})
+    built = client.post("/api/travel", json={
+        "action": "build", "thread_id": thread_id, "brief_revision": repeated["brief_revision"],
+    })
     assert built.status_code == 200
     assert built.json()["response_type"] == "travel_result"
     assert extract.call_count == 2
@@ -605,7 +624,9 @@ def test_material_edit_can_reopen_details_and_require_a_new_brief(
     assert edited.json()["response_type"] == "clarification"
     assert "start date" in edited.json()["answer"]
     assert client.post(
-        "/api/travel", json={"action": "build", "thread_id": thread_id}
+        "/api/travel", json={
+            "action": "build", "thread_id": thread_id, "brief_revision": BRIEF_REVISION,
+        }
     ).status_code == 409
 
     reply = client.post(
@@ -703,7 +724,9 @@ def test_edited_brief_context_reaches_research_and_synthesis(
     search.assert_not_called()
     synthesize.assert_not_called()
 
-    built = client.post("/api/travel", json={"action": "build", "thread_id": thread_id})
+    built = client.post("/api/travel", json={
+        "action": "build", "thread_id": thread_id, "brief_revision": edited.json()["brief_revision"],
+    })
     assert built.status_code == 200
     assert built.json()["response_type"] == "travel_result"
     flights.assert_not_called()
@@ -790,7 +813,9 @@ def test_provider_research_isolated_and_grounded_in_real_graph(
     search.assert_not_called()
     synthesize.assert_not_called()
 
-    built = client.post("/api/travel", json={"action": "build", "thread_id": thread_id})
+    built = client.post("/api/travel", json={
+        "action": "build", "thread_id": thread_id, "brief_revision": started.json()["brief_revision"],
+    })
     assert built.status_code == 200
     result = built.json()
     assert result["response_type"] == "travel_result"
@@ -821,3 +846,118 @@ def test_provider_research_isolated_and_grounded_in_real_graph(
     assert snapshot.values["hotel_results"]["status"] == "success"
     assert snapshot.values["flight_results"]["status"] == ("failed" if flight_times_out else "success")
     assert snapshot.values["activity_results"]["status"] == ("empty" if flight_times_out else "failed")
+
+
+@pytest.mark.parametrize(
+    ("first_action", "second_action"),
+    [("build", "build"), ("edit", "build"), ("cancel", "reply")],
+    ids=["duplicate_build", "edit_then_build", "cancel_then_reply"],
+)
+def test_concurrent_actions_are_isolated_by_thread(
+    offline_app, monkeypatch, first_action, second_action,
+):
+    client, backend, graph = offline_app
+    entered, release = Event(), Event()
+    update_state = graph.update_state
+
+    def pause_action():
+        entered.set()
+        if not release.wait(timeout=10):
+            raise AssertionError("Concurrent test did not release the winning action.")
+
+    def extract_turn(*, latest_message, **_):
+        if latest_message == "Change destination to Paris.":
+            pause_action()
+            update = TripContextUpdate(destination="Paris")
+        elif latest_message == "Three flexible days for two.":
+            update = TripContextUpdate(duration_days=3, dates_flexible=True, travelers=2)
+        elif latest_message == "Plan Rome from Athens.":
+            update = TripContextUpdate(
+                capabilities={TravelCapability.ITINERARY},
+                destination="Rome", origin="Athens",
+                duration_days=3, dates_flexible=True, travelers=2,
+            )
+        else:
+            update = TripContextUpdate(
+                capabilities={TravelCapability.ITINERARY}, destination="London",
+            )
+        return TripTurn(intent=RequestIntent.TRAVEL, update=update)
+
+    def flight_lookup(**_):
+        pause_action()
+        return {"status": "empty", "evidence": ""}
+
+    def cancel_update(*args, **kwargs):
+        pause_action()
+        return update_state(*args, **kwargs)
+
+    flights = Mock(side_effect=flight_lookup)
+    search = Mock(return_value={"status": "empty", "evidence": ""})
+    synthesize = Mock(return_value=AIMessage(content="A Rome itinerary."))
+    monkeypatch.setattr("workflow.nodes.extract_trip_turn", extract_turn)
+    monkeypatch.setattr("workflow.nodes.search_flights_by_route", flights)
+    monkeypatch.setattr("workflow.nodes.tavily_search", search)
+    monkeypatch.setattr(type(backend.llm), "invoke", synthesize)
+    if first_action == "cancel":
+        monkeypatch.setattr(graph, "update_state", cancel_update)
+
+    async def run_scenario():
+        async with AsyncClient(
+            transport=ASGITransport(app=client.app), base_url="http://testserver"
+        ) as api:
+            async def start(message):
+                result = await api.post("/api/travel", json={"action": "start", "message": message})
+                assert result.status_code == 200
+                return result.json()
+
+            trip = await start("Plan London." if first_action == "cancel" else "Plan Rome from Athens.")
+            other_trip = await start("Plan London.")
+            thread = trip["thread_id"]
+            revision = trip["brief_revision"]
+            build = {"action": "build", "thread_id": thread, "brief_revision": revision}
+            reply = {"action": "reply", "thread_id": thread, "message": "Three flexible days for two."}
+            first = {
+                "build": build,
+                "edit": {"action": "edit", "thread_id": thread, "message": "Change destination to Paris."},
+                "cancel": {"action": "cancel", "thread_id": thread},
+            }[first_action]
+            competing = build if second_action == "build" else reply
+            winner = asyncio.create_task(api.post("/api/travel", json=first))
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                assert (await asyncio.wait_for(api.get("/health"), timeout=3)).status_code == 200
+                conflict = await asyncio.wait_for(api.post("/api/travel", json=competing), timeout=3)
+                assert conflict.status_code == 409
+                assert "already in progress" in conflict.json()["error"]
+                independent = await asyncio.wait_for(api.post(
+                    "/api/travel", json={**reply, "thread_id": other_trip["thread_id"]},
+                ), timeout=3)
+                assert independent.status_code == 200
+                assert independent.json()["brief"]["destination"] == "London"
+                assert independent.json()["thread_id"] == other_trip["thread_id"]
+            finally:
+                release.set()
+                finished = await winner
+
+            assert finished.status_code == 200
+            follow_up = await api.post("/api/travel", json=competing)
+            assert follow_up.status_code == 409
+            if first_action == "build":
+                assert finished.json()["response_type"] == "travel_result"
+                flights.assert_called_once()
+                search.assert_called_once()
+                synthesize.assert_called_once()
+            elif first_action == "edit":
+                assert finished.json()["brief"]["destination"] == "Paris"
+                assert finished.json()["brief_revision"] != revision
+                assert "brief changed" in follow_up.json()["error"]
+            else:
+                assert finished.json()["status"] == "cancelled"
+                snapshot = graph.get_state({"configurable": {"thread_id": thread}})
+                assert snapshot.values["session_cancelled"] is True
+            if first_action != "build":
+                flights.assert_not_called()
+                search.assert_not_called()
+                synthesize.assert_not_called()
+
+    asyncio.run(run_scenario())

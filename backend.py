@@ -31,6 +31,7 @@ from services.research_outcome import research_text
 from services.session_lifecycle import (
     SessionConflictError,
     cancel_pending_session,
+    claim_session_action,
     require_pending_session,
 )
 from workflow.nodes import (
@@ -412,6 +413,8 @@ def _get_interrupt_payload(
     )
 
     if isinstance(value, dict):
+        if value.get("type") == "trip_brief":
+            return {**value, "brief_revision": interrupts[0].id}
         return value
 
     # Compatibility for interrupts that only return text.
@@ -439,6 +442,7 @@ def run_travel_agent(
     thread_id: str | None = None,
     *,
     action: SessionAction,
+    brief_revision: str | None = None,
 ) -> dict:
     """
     Execute an explicit session action.
@@ -456,10 +460,8 @@ def run_travel_agent(
             raise ValueError("Cancel requires a thread_id.")
 
         # Persist cancellation without running any graph nodes.
-        cancel_pending_session(
-            travel_graph,
-            thread_id,
-        )
+        with claim_session_action(thread_id):
+            cancel_pending_session(travel_graph, thread_id)
 
         return {
             "status": SessionStatus.CANCELLED,
@@ -513,6 +515,8 @@ def run_travel_agent(
         # Explicitly approve the current trip brief.
         # -------------------------------------------------
         else:
+            if brief_revision is None:
+                raise ValueError("Build requires the reviewed brief revision.")
             expected_types = ("trip_brief",)
 
             # No user message or LLM interpretation needed.
@@ -521,19 +525,18 @@ def run_travel_agent(
             }
 
         # Reject invalid transitions before graph execution.
-        config = require_pending_session(
-            travel_graph,
-            thread_id,
-            expected_interrupt_types=expected_types,
-        )
-
         active_thread_id = thread_id
-
-        # Resume exactly the node waiting in this session.
-        result = travel_graph.invoke(
-            Command(resume=resume_value),
-            config=config,
-        )
+        with claim_session_action(thread_id):
+            config = require_pending_session(
+                travel_graph,
+                thread_id,
+                expected_interrupt_types=expected_types,
+                brief_revision=brief_revision if action == SessionAction.BUILD else None,
+            )
+            result = travel_graph.invoke(
+                Command(resume=resume_value),
+                config=config,
+            )
 
     # --------------------------------------------------
     # 3. Start a completely independent trip
@@ -614,6 +617,7 @@ def run_travel_agent(
                 if is_confirmation
                 else None
             ),
+            "brief_revision": interrupt_payload.get("brief_revision"),
 
             **_public_research_fields(result),
             "itinerary": result.get(

@@ -17,6 +17,7 @@ function createEmptyState() {
         responseType: null,
         messages: [],
         brief: null,
+        briefRevision: null,
         answer: "",
 
         // Prevent unsafe continuation when the result of
@@ -347,7 +348,8 @@ function renderControls() {
         document.getElementById(id).disabled =
             isLoading ||
             state.blocked ||
-            !awaitingConfirmation;
+            !awaitingConfirmation ||
+            (id === "buildPlanBtn" && !state.briefRevision);
     }
 
     for (const id of ["copyBtn", "downloadBtn"]) {
@@ -374,7 +376,9 @@ function renderControls() {
         input.placeholder = "Reply to Travora...";
 
     } else if (awaitingConfirmation) {
-        status.textContent = "Awaiting your confirmation";
+        status.textContent = state.briefRevision
+            ? "Awaiting your confirmation"
+            : "Edit the trip details to review them again.";
         input.placeholder = "What should change?";
 
     } else if (hasResult) {
@@ -451,8 +455,12 @@ async function postTravelAction(payload) {
         throw new Error("Unexpected response from Travora.");
     }
 
-    if (data.response_type === "trip_brief" && !data.brief) {
-        throw new Error("Trip brief is missing.");
+    if (
+        data.response_type === "trip_brief" &&
+        (!data.brief || typeof data.brief_revision !== "string" ||
+            !/^[0-9a-f]{32}$/.test(data.brief_revision))
+    ) {
+        throw new Error("Trip brief or its revision is missing.");
     }
 
     if (payload.thread_id && payload.thread_id !== data.thread_id) {
@@ -471,6 +479,7 @@ function applyTravelResponse(data) {
     state.status = data.status;
     state.responseType = data.response_type;
     state.brief = data.brief ?? null;
+    state.briefRevision = data.brief_revision ?? null;
     state.blocked = false;
 
     if (hasTravelResult()) {
@@ -617,7 +626,8 @@ async function buildPlan() {
         isLoading ||
         state.blocked ||
         state.status !== "requires_confirmation" ||
-        !state.threadId
+        !state.threadId ||
+        !state.briefRevision
     ) {
         return;
     }
@@ -626,7 +636,8 @@ async function buildPlan() {
     await submitTravelAction(
         {
             action: "build",
-            thread_id: state.threadId
+            thread_id: state.threadId,
+            brief_revision: state.briefRevision
         },
         "Build Plan"
     );

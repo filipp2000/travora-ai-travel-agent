@@ -5,6 +5,7 @@ from pydantic_models.api_request import TravelRequestBody
 
 
 THREAD_ID = "trip_" + "a" * 32
+BRIEF_REVISION = "f" * 32
 
 
 # ---------------------------------------------------------
@@ -32,6 +33,7 @@ THREAD_ID = "trip_" + "a" * 32
             # BUILD is an explicit approval without a message.
             "action": "build",
             "thread_id": THREAD_ID,
+            "brief_revision": BRIEF_REVISION,
         },
         {
             # EDIT requires a correction message.
@@ -98,12 +100,16 @@ def test_valid_session_actions(payload):
             "action": "build",
             "thread_id": THREAD_ID,
             "message": "Yes",
+            "brief_revision": BRIEF_REVISION,
         },
         # EDIT requires a correction message.
         {
             "action": "edit",
             "thread_id": THREAD_ID,
         },
+        {"action": "build", "thread_id": THREAD_ID},
+        {"action": "build", "thread_id": THREAD_ID, "brief_revision": "invalid"},
+        {"action": "cancel", "thread_id": THREAD_ID, "brief_revision": BRIEF_REVISION},
     ],
     ids=[
         "reply_without_thread",
@@ -114,6 +120,9 @@ def test_valid_session_actions(payload):
         "build_without_thread",
         "build_with_message",
         "edit_without_message",
+        "build_without_revision",
+        "build_with_malformed_revision",
+        "cancel_with_revision",
     ],
 )
 def test_invalid_session_actions(payload):

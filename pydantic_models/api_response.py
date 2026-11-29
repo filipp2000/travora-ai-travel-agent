@@ -3,7 +3,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, model_validator
 
-from pydantic_models.api_request import ThreadId
+from pydantic_models.api_request import BriefRevision, ThreadId
 
 
 class ResponseType(StrEnum):
@@ -39,6 +39,7 @@ class TravelResponse(BaseModel):
     activity_results: str = ""
     itinerary: str = ""
     brief: dict[str, object] | None = None
+    brief_revision: BriefRevision | None = None
 
     @model_validator(mode="after")
     def validate_response_contract(self) -> Self:
@@ -46,9 +47,9 @@ class TravelResponse(BaseModel):
             raise ValueError("Response type does not match the session status.")
 
         if self.response_type == ResponseType.TRIP_BRIEF:
-            if not self.brief:
-                raise ValueError("A trip brief response requires a structured brief.")
-        elif self.brief is not None:
-            raise ValueError("Only a trip brief response can include a brief.")
+            if not self.brief or self.brief_revision is None:
+                raise ValueError("A trip brief response requires a brief and its revision.")
+        elif self.brief is not None or self.brief_revision is not None:
+            raise ValueError("Only a trip brief response can include a brief or revision.")
 
         return self

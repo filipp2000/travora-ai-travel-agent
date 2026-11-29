@@ -1,8 +1,29 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from threading import Lock
 from typing import Any
 
 
 class SessionConflictError(Exception):
     """The requested action is invalid for the current session."""
+
+
+_active_threads: set[str] = set()
+_active_threads_lock = Lock()
+
+
+@contextmanager
+def claim_session_action(thread_id: str) -> Iterator[None]:
+    """Allow one in-flight action per thread in this server process."""
+    with _active_threads_lock:
+        if thread_id in _active_threads:
+            raise SessionConflictError("Another action is already in progress for this trip.")
+        _active_threads.add(thread_id)
+    try:
+        yield
+    finally:
+        with _active_threads_lock:
+            _active_threads.remove(thread_id)
 
 
 def _thread_config(thread_id: str) -> dict:
@@ -24,6 +45,7 @@ def require_pending_session(
     thread_id: str,
     *,
     expected_interrupt_types: tuple[str, ...] | None = None,
+    brief_revision: str | None = None,
 ) -> dict:
     """
     Validate that a thread can receive a clarification reply.
@@ -48,17 +70,19 @@ def require_pending_session(
     # actual interrupted node, not just the thread ID.
     # so a user cannot reply to a trip brief when the workflow is waiting for a clarification.
     if expected_interrupt_types is not None:
-        active_types = set()
-
-        for task in snapshot.tasks:
-            for item in task.interrupts:
-                payload = getattr(item, "value", None)
-
-                if isinstance(payload, dict):
-                    active_types.add(payload.get("type"))
-
-        if not active_types.intersection(expected_interrupt_types):
+        matching_interrupts = [
+            item
+            for task in snapshot.tasks
+            for item in task.interrupts
+            if isinstance(getattr(item, "value", None), dict)
+            and item.value.get("type") in expected_interrupt_types
+        ]
+        if not matching_interrupts:
             raise SessionConflictError("This trip is waiting for a different action.")
+        if brief_revision is not None and not any(
+            getattr(item, "id", None) == brief_revision for item in matching_interrupts
+        ):
+            raise SessionConflictError("This trip brief changed. Review the current brief before building.")
 
     return config
 

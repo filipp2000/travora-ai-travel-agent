@@ -5,10 +5,23 @@ import pytest
 from services.session_lifecycle import (
     SessionConflictError,
     cancel_pending_session,
+    claim_session_action,
     require_pending_session,
 )
 
 THREAD_ID = "trip_" + "b" * 32
+
+
+def test_session_claim_is_released_when_an_action_raises():
+    with pytest.raises(RuntimeError, match="failed action"):
+        with claim_session_action(THREAD_ID):
+            with pytest.raises(SessionConflictError, match="already in progress"):
+                with claim_session_action(THREAD_ID):
+                    pytest.fail("Concurrent claim must be rejected.")
+            raise RuntimeError("failed action")
+
+    with claim_session_action(THREAD_ID):
+        pass
 
 
 class FakeGraph:

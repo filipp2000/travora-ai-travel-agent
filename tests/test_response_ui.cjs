@@ -8,6 +8,8 @@ const script = readFileSync(path.join(__dirname, "../static/script.js"), "utf8")
 const storageKey = "travora_conversation_v1";
 const firstThread = "trip_" + "a".repeat(32);
 const nextThread = "trip_" + "b".repeat(32);
+const firstRevision = "c".repeat(32);
+const nextRevision = "d".repeat(32);
 
 function createBrowser(storage = new Map(), globals = {}) {
     function createElement() {
@@ -168,6 +170,7 @@ for (const { label, message, answer, travelMessage } of [
 test("BUILD displays and enables export for an itinerary-only travel result", async () => {
     const storage = new Map([[storageKey, JSON.stringify({
         status: "requires_confirmation", threadId: firstThread, messages: [],
+        briefRevision: firstRevision,
         brief: { destination: "Rome" }
     })]]);
     const browser = createBrowser(storage);
@@ -181,7 +184,9 @@ test("BUILD displays and enables export for an itinerary-only travel result", as
     });
     await browser.run("buildPlan()");
 
-    assert.deepEqual(browser.requests, [{ action: "build", thread_id: firstThread }]);
+    assert.deepEqual(browser.requests, [
+        { action: "build", thread_id: firstThread, brief_revision: firstRevision }
+    ]);
     assert.equal(browser.element("resultSection").classList.contains("hidden"), false);
     assert.equal(browser.element("resultBox").textContent, "Three days in Rome");
     assert.equal(browser.element("copyBtn").disabled, false);
@@ -193,6 +198,7 @@ test("a technical clarification hides the old brief and requires a new BUILD", a
     const storage = new Map([[storageKey, JSON.stringify({
         status: "requires_confirmation", responseType: "trip_brief",
         threadId: firstThread, messages: [],
+        briefRevision: firstRevision,
         brief: { origin: "Unknown departure", destination: "Rome" }
     })]]);
     const browser = createBrowser(storage);
@@ -203,6 +209,7 @@ test("a technical clarification hides the old brief and requires a new BUILD", a
     await browser.run("buildPlan()");
 
     assert.equal(browser.snapshot().brief, null);
+    assert.equal(browser.snapshot().briefRevision, null);
     assert.equal(browser.element("tripBriefSection").classList.contains("hidden"), true);
     assert.equal(browser.element("buildPlanBtn").disabled, true);
     assert.equal(browser.element("userInput").disabled, false);
@@ -210,6 +217,7 @@ test("a technical clarification hides the old brief and requires a new BUILD", a
     const refreshed = createBrowser(storage);
     refreshed.respond({
         status: "requires_confirmation", response_type: "trip_brief", thread_id: firstThread,
+        brief_revision: nextRevision,
         brief: { origin: "Athens", destination: "Rome" },
         answer: "Please review your trip details."
     });
@@ -220,6 +228,7 @@ test("a technical clarification hides the old brief and requires a new BUILD", a
         { action: "reply", thread_id: firstThread, message: "Athens" }
     ]);
     assert.equal(refreshed.snapshot().brief.origin, "Athens");
+    assert.equal(refreshed.snapshot().briefRevision, nextRevision);
     assert.equal(refreshed.element("buildPlanBtn").disabled, false);
     assert.equal(refreshed.element("tripBriefSection").classList.contains("hidden"), false);
     assert.equal(refreshed.element("resultSection").classList.contains("hidden"), true);
@@ -234,6 +243,7 @@ test("wrong-thread resume keeps the pending session blocked, including after ref
     const browser = createBrowser(storage);
     browser.respond({
         status: "requires_confirmation", response_type: "trip_brief", thread_id: nextThread,
+        brief_revision: nextRevision,
         brief: { destination: "Paris" }, answer: "Review this trip."
     });
     browser.element("userInput").value = "Change the destination to Paris.";
@@ -249,6 +259,36 @@ test("wrong-thread resume keeps the pending session blocked, including after ref
     assert.equal(refreshed.element("buildPlanBtn").disabled, true);
     await refreshed.run("buildPlan()");
     assert.deepEqual(refreshed.requests, []);
+});
+
+test("a saved brief without a revision must be reviewed again before BUILD", async () => {
+    const storage = new Map([[storageKey, JSON.stringify({
+        status: "requires_confirmation", responseType: "trip_brief",
+        threadId: firstThread, messages: [], brief: { destination: "Rome" }
+    })]]);
+    const browser = createBrowser(storage);
+    assert.equal(browser.element("editBriefBtn").disabled, false);
+    assert.equal(browser.element("buildPlanBtn").disabled, true);
+    await browser.run("buildPlan()");
+    assert.deepEqual(browser.requests, []);
+
+    browser.respond({
+        status: "requires_confirmation", response_type: "trip_brief", thread_id: firstThread,
+        brief_revision: nextRevision, brief: { destination: "Rome" },
+        answer: "Your trip brief is unchanged."
+    });
+    browser.element("userInput").value = "Keep Rome.";
+    await browser.run("sendMessage()");
+    const refreshed = createBrowser(storage);
+    assert.equal(refreshed.element("buildPlanBtn").disabled, false);
+    refreshed.respond({
+        status: "completed", response_type: "travel_result",
+        thread_id: firstThread, answer: "A Rome itinerary."
+    });
+    await refreshed.run("buildPlan()");
+    assert.deepEqual(refreshed.requests, [
+        { action: "build", thread_id: firstThread, brief_revision: nextRevision }
+    ]);
 });
 
 test("CANCEL still clears the active session after a typed cancellation", async () => {
